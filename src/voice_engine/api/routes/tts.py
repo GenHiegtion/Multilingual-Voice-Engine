@@ -17,7 +17,8 @@ from voice_engine.api.schemas import (
     BatchTTSResponse,
     TTSRequest,
 )
-from voice_engine.core.engine import VoiceEngine, audio_to_wav_bytes
+from voice_engine.core.audio import audio_to_wav_bytes
+from voice_engine.core.engine import VoiceEngine
 from voice_engine.core.exceptions import InferenceTimeoutError, VoiceEngineError
 from voice_engine.core.recorder import save_generation_session
 

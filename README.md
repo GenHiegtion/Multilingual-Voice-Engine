@@ -40,31 +40,45 @@ voice-engine/
 ├── models/                     # Offline model storage (git-ignored)
 │   └── voxcpm/                 # VoxCPM2 local checkpoint directory
 ├── scripts/                    # Development & quality automation
-│   └── check.sh                # Auto-format, lint, run tests, and clean cache
+│   ├── check.sh                # Auto-format, lint, run tests, and clean cache
+│   └── run.sh                  # Quick launcher script (Web UI / API)
 ├── src/
 │   └── voice_engine/
 │       ├── __init__.py         # Public library interface
-│       ├── core/               # Engine, device management & settings
+│       ├── core/               # Engine, device management & audio processing
 │       │   ├── __init__.py
 │       │   ├── config.py       # Configuration & model path resolution
 │       │   ├── device.py       # Device selection & MPS safe inference
 │       │   ├── engine.py       # VoiceEngine synchronous core engine
-│       │   └── exceptions.py   # Error hierarchy
+│       │   ├── audio.py        # Audio formatting, PCM/WAV conversion & time-stretch
+│       │   ├── exceptions.py   # Error hierarchy
+│       │   ├── logging.py      # Centralized logging configuration
+│       │   └── recorder.py     # Session recording & metadata persistence
 │       ├── cli/                # Command-Line Interface
 │       │   ├── __init__.py
 │       │   └── main.py         # Typer CLI application
 │       ├── api/                # REST API Server
 │       │   ├── __init__.py
 │       │   ├── app.py          # FastAPI application & exception handlers
+│       │   ├── server.py       # Server launcher
 │       │   ├── schemas.py      # Pydantic request/response schemas
 │       │   └── routes/         # Speech, voice & health route modules
 │       └── ui/                 # Web Interface
 │           ├── __init__.py
-│           └── app.py          # Gradio Studio UI
-├── tests/                      # Automated test suite (35 tests)
-├── scripts/
-│   ├── check.sh                # Lint, format, and test runner
-│   └── run.sh                  # Quick launcher script (Web UI / API)
+│           ├── app.py          # Gradio Studio UI entrypoint
+│           └── tabs/           # Modular tab components
+│               ├── __init__.py
+│               ├── tts.py      # Tab 1: Standard TTS
+│               ├── design.py   # Tab 2: Voice Design
+│               ├── clone.py    # Tab 3: Fast Voice Clone
+│               ├── continuation.py # Tab 4: Ultimate Clone
+│               └── diagnostics.py  # Tab 5: Settings & Hardware Info
+├── tests/                      # Automated test suite (mirrors src/)
+│   ├── conftest.py             # Fixtures & mock objects
+│   ├── core/                   # Core engine, audio & recorder tests
+│   ├── api/                    # REST API endpoint tests
+│   ├── cli/                    # CLI command tests
+│   └── ui/                     # UI components & tab tests
 ├── pyproject.toml              # Build config & dependency definitions
 └── README.md
 ```

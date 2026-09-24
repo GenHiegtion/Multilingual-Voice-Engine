@@ -7,7 +7,7 @@ Applies to **any kind of Python project**: data-processing scripts, services/API
 ## Core principles
 
 1. **Separate by responsibility, not by ad-hoc file names.** Each subdirectory under `src/` holds modules that share one responsibility (e.g. input/output, business logic, external integrations, configuration). Don't dump everything into one or two large files.
-2. **Keep files short, one responsibility per file.** A `.py` file should stay under ~300 lines. If it grows past that, split it by responsibility, not by mechanically cutting it in half.
+2. **Split by responsibility, not by line count.** Treat ~500 lines as a signal to check whether a file has taken on more than one responsibility, not as a hard limit. A cohesive file that does one thing (e.g. a model architecture definition, a large but single-purpose parser) can legitimately run 1000+ lines. Never split a file mechanically just to get under a number.
 3. **Business logic is separated from I/O and from entrypoints.** Pure logic functions should not directly call `print`, read files, or hit external APIs — leave that to the layer that calls them. This keeps logic testable and reusable.
 4. **Configuration and secrets are never hard-coded inside logic.** Put them in `config/` or environment variables (`.env`), read through a single central config module, instead of scattering `os.environ.get(...)` everywhere.
 5. **Tests mirror the source structure.** The `tests/` directory mirrors `src/` (e.g. `src/core/parser.py` ↔ `tests/core/test_parser.py`).

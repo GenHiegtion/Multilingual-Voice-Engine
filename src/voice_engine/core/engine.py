@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import logging
 import time
 from collections.abc import Iterator
@@ -10,9 +9,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import soundfile as sf
 import torch
 
+from voice_engine.core.audio import (
+    DEFAULT_SAMPLE_RATE,
+    apply_time_stretch,
+    audio_to_pcm_bytes,
+    audio_to_wav_bytes,
+)
+from voice_engine.core.audio import (
+    save_audio as save_audio_file,
+)
 from voice_engine.core.config import Settings, get_settings, resolve_model_path, validate_language
 from voice_engine.core.device import resolve_device, resolve_optimize, safe_inference
 from voice_engine.core.exceptions import AudioTooLongError
@@ -22,24 +29,12 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("voice_engine.core.engine")
 
-DEFAULT_SAMPLE_RATE = 48000
-
-
-def audio_to_pcm_bytes(audio: np.ndarray) -> bytes:
-    """Convert numpy float32 or int16 audio array to raw int16 mono PCM bytes."""
-    if audio.dtype != np.int16:
-        clipped = np.clip(audio, -1.0, 1.0)
-        int16_audio = (clipped * 32767.0).astype(np.int16)
-    else:
-        int16_audio = audio
-    return int16_audio.tobytes()
-
-
-def audio_to_wav_bytes(audio: np.ndarray, sample_rate: int = DEFAULT_SAMPLE_RATE) -> bytes:
-    """Encode numpy audio array to in-memory WAV container bytes."""
-    buffer = io.BytesIO()
-    sf.write(buffer, audio, sample_rate, format="WAV", subtype="PCM_16")
-    return buffer.getvalue()
+__all__ = [
+    "DEFAULT_SAMPLE_RATE",
+    "VoiceEngine",
+    "audio_to_pcm_bytes",
+    "audio_to_wav_bytes",
+]
 
 
 class VoiceEngine:
@@ -275,17 +270,7 @@ class VoiceEngine:
         if not isinstance(audio, np.ndarray):
             audio = np.asarray(audio, dtype=np.float32)
 
-        if len(audio) > 0 and abs(speed - 1.0) > 1e-3 and speed > 0:
-            import warnings
-
-            import librosa
-
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", category=FutureWarning)
-                audio = np.ascontiguousarray(
-                    librosa.effects.time_stretch(audio, rate=float(speed)),
-                    dtype=np.float32,
-                )
+        audio = apply_time_stretch(audio, speed=speed)
 
         end_time = time.perf_counter()
         elapsed = end_time - start_time
@@ -401,7 +386,4 @@ class VoiceEngine:
 
     def save_audio(self, wav: np.ndarray, output_path: str | Path) -> Path:
         """Save a generated audio array as a WAV file."""
-        path = Path(output_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        sf.write(str(path), wav, self.sample_rate)
-        return path
+        return save_audio_file(wav, output_path, self.sample_rate)
