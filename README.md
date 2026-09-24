@@ -1,0 +1,284 @@
+# 🎙️ Voice-Engine
+
+**Voice-Engine** is a high-fidelity multilingual Text-to-Speech (TTS) system producing 48kHz studio-grade audio, powered by the open-weights **VoxCPM2** (2B parameter) architecture from OpenBMB.
+
+---
+
+## 🌟 Key Features
+
+- 💻 **Modular CLI Suite**: Generate speech, design voices with text prompts, clone audio, or batch-process sentences directly from your terminal.
+- 🚀 **FastAPI REST Server**: Fully non-blocking and OpenAI-compatible (`/v1/audio/speech`), with support for standard WAV output and low-latency raw PCM streaming (`audio/pcm`).
+- 🎨 **Interactive Web UI**: Modern 5-tab Gradio Studio interface for synthesis, voice design, cloning, continuation, and system diagnostics.
+- 📁 **Project-Local Model Support**: Loads offline model checkpoints directly from `./models/voxcpm` inside the project root.
+- ⚡ **Device-Aware Engine**: Auto-resolves hardware priorities (`Apple Silicon MPS` ➔ `NVIDIA CUDA` ➔ `CPU`) and ensures `torch.compile` is only enabled on CUDA to prevent MPS/CPU crashes.
+- 🛡️ **Fail-Fast Error Handling**: Translates MPS runtime failures into clear error structures instead of silently degrading or causing memory overflows.
+- 🏃 **One-Command Runner**: Launch the Web UI or API server instantly using `./scripts/run.sh`.
+
+---
+
+## 🌐 Supported Languages (8)
+
+Voice-Engine officially supports 8 major world languages and automatically normalizes the alias `vn` to standard ISO `vi`:
+
+| Code | Language | Native Name | Notes |
+|:---:|---|---|---|
+| `vi` / `vn` | Vietnamese | Tiếng Việt | Natural tonal inflections, alias `vn` normalized to `vi` |
+| `en` | English | English | International pronunciation standard |
+| `zh` | Chinese | 中文 | Standard Mandarin tone and syllable handling |
+| `fr` | French | Français | Accurate liaison and phonetics |
+| `es` | Spanish | Español | Natural rhythmic cadence |
+| `pt` | Portuguese | Português | Clear Iberian/Brazilian inflection |
+| `hi` | Hindi | हिन्दी | High quality Devanagari script support |
+| `ar` | Arabic | العربية | Accurate handling of emphatic consonants and RTL text |
+
+---
+
+## 📂 Project Architecture
+
+```
+voice-engine/
+├── models/                     # Offline model storage (git-ignored)
+│   └── voxcpm/                 # VoxCPM2 local checkpoint directory
+├── scripts/                    # Development & quality automation
+│   └── check.sh                # Auto-format, lint, run tests, and clean cache
+├── src/
+│   └── voice_engine/
+│       ├── __init__.py         # Public library interface
+│       ├── core/               # Engine, device management & settings
+│       │   ├── __init__.py
+│       │   ├── config.py       # Configuration & model path resolution
+│       │   ├── device.py       # Device selection & MPS safe inference
+│       │   ├── engine.py       # VoiceEngine synchronous core engine
+│       │   └── exceptions.py   # Error hierarchy
+│       ├── cli/                # Command-Line Interface
+│       │   ├── __init__.py
+│       │   └── main.py         # Typer CLI application
+│       ├── api/                # REST API Server
+│       │   ├── __init__.py
+│       │   ├── app.py          # FastAPI application & exception handlers
+│       │   ├── schemas.py      # Pydantic request/response schemas
+│       │   └── routes/         # Speech, voice & health route modules
+│       └── ui/                 # Web Interface
+│           ├── __init__.py
+│           └── app.py          # Gradio Studio UI
+├── tests/                      # Automated test suite (35 tests)
+├── scripts/
+│   ├── check.sh                # Lint, format, and test runner
+│   └── run.sh                  # Quick launcher script (Web UI / API)
+├── pyproject.toml              # Build config & dependency definitions
+└── README.md
+```
+
+---
+
+## 📦 Quick Start
+
+### 1. Setup Environment
+```bash
+# Clone the repository
+git clone https://github.com/username/voice-engine.git
+cd voice-engine
+
+# Install dependencies (requires Python >=3.12, <3.13)
+uv sync --all-extras
+```
+
+### 2. Launch
+```bash
+# Launch Unified Fullstack Server (Gradio Web UI + REST API on port 8000)
+./scripts/run.sh
+
+# Or launch Headless REST API only (without Web UI, ideal for Docker)
+./scripts/run.sh api
+
+# Or launch Standalone Gradio Web UI (port 7860)
+./scripts/run.sh ui
+
+# Or check hardware and device configuration
+./scripts/run.sh info
+```
+
+---
+
+## 💾 Model Weights & Offline Storage
+
+VoxCPM2 is a 2B parameter model (~4.5 GB). Voice-Engine prioritizes loading weights directly from the local `./models/voxcpm` directory.
+
+To download the checkpoint into the local folder:
+```bash
+uv run voice-engine download
+```
+
+When files exist in `./models/voxcpm`, Voice-Engine runs 100% offline without contacting external networks.
+
+---
+
+## 💻 CLI Usage
+
+The `voice-engine` CLI provides commands for all TTS workflows:
+
+### Hardware & Environment Diagnostics
+```bash
+uv run voice-engine info
+```
+
+### Voice Design (Natural Language Description)
+```bash
+uv run voice-engine design \
+  --text "Welcome to Voice-Engine, your offline neural speech synthesis tool." \
+  --control "A warm, articulate female radio broadcaster speaking clearly" \
+  --lang en \
+  -o outputs/design_sample.wav
+```
+
+### Voice Cloning
+```bash
+# Fast Reference Audio Cloning
+uv run voice-engine clone \
+  --text "This speech was synthesized using the cloned characteristics of your audio." \
+  --ref sample_voice.wav \
+  --lang en \
+  -o outputs/cloned.wav
+
+# Ultimate Cloning (with exact transcript for maximum continuation fidelity)
+uv run voice-engine clone \
+  --text "Continuing smoothly from where the sample audio finished..." \
+  --ref sample_voice.wav \
+  --prompt-text "Verbatim text spoken in sample_voice.wav" \
+  --lang en \
+  -o outputs/continuation.wav
+```
+
+### Batch Synthesis
+```bash
+uv run voice-engine batch \
+  --input texts.txt \
+  --output-dir ./batch_out/ \
+  --lang en \
+  --control "Professional audiobook narrator"
+```
+
+---
+
+## 🚀 REST API Reference
+
+The FastAPI service exposes OpenAI-compatible and dedicated voice endpoints.
+
+Interactive documentation: `http://localhost:8000/docs`
+
+### Endpoints
+
+#### 1. System Health Check
+`GET /health` (Non-blocking, responds in <100ms even during active inference):
+```bash
+curl http://localhost:8000/health
+```
+
+#### 2. OpenAI-Compatible Speech Synthesis
+`POST /v1/audio/speech`
+
+**Standard WAV Output:**
+```bash
+curl -X POST http://localhost:8000/v1/audio/speech \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "voice-engine",
+    "input": "Hello world, this is Voice-Engine.",
+    "language": "en",
+    "voice": "alloy",
+    "stream": false
+  }' \
+  --output speech.wav
+```
+
+**Low-Latency PCM Streaming:**
+When `stream: true`, the server returns raw `int16` 48kHz mono PCM bytes with `Content-Type: audio/pcm`:
+```bash
+curl -X POST http://localhost:8000/v1/audio/speech \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "voice-engine",
+    "input": "Real-time streaming text...",
+    "language": "en",
+    "stream": true
+  }' \
+  --output stream.pcm
+```
+
+#### 3. Voice Design
+`POST /v1/voice/design`
+```bash
+curl -X POST http://localhost:8000/v1/voice/design \
+  -H "Content-Type: application/json" \
+  -d '{
+    "text": "Greetings from our newly synthesized voice!",
+    "voice_description": "Friendly male podcast host with energetic delivery",
+    "language": "en"
+  }' \
+  --output design.wav
+```
+
+#### 4. Voice Clone Upload
+`POST /v1/voice/clone` (Multipart form upload):
+```bash
+curl -X POST http://localhost:8000/v1/voice/clone \
+  -F "audio_file=@reference.wav" \
+  -F "text=Speech generated using uploaded voice." \
+  -F "language=en" \
+  --output clone.wav
+```
+
+### HTTP Error Mapping
+
+| Exception | HTTP Status | Description |
+|---|:---:|---|
+| `UnsupportedLanguageError` | `400` | Language code is not one of the 8 supported languages |
+| `InferenceTimeoutError` | `408` | Synthesis exceeded `REQUEST_TIMEOUT` threshold |
+| `AudioTooLongError` | `413` | Text length exceeds safety limit `MAX_AUDIO_SECONDS` |
+| `MPSRuntimeError` | `500` | Apple Silicon MPS hardware runtime failure (fail-fast) |
+
+---
+
+## 🛠️ Code Quality & Testing
+
+All code formatting, linting, and automated testing are unified into a single script:
+
+```bash
+./scripts/check.sh
+```
+
+This script automatically:
+1. Formats all code using Ruff (which natively enforces the Black formatting standard).
+2. Fixes and validates lint rules.
+3. Runs the full test suite (27 tests).
+4. Automatically cleans up `.pytest_cache` and `.ruff_cache` temporary directories.
+
+> **Note on Ruff vs Black**: Ruff's formatter was designed from the ground up as a 100% compatible drop-in replacement for Black, executing 10-100x faster in Rust. Running Black alongside Ruff is redundant.
+
+---
+
+## ⚙️ Configuration Options (`.env`)
+
+| Variable | Default | Description |
+|---|---|---|
+| `MODEL_NAME` | `models/voxcpm` | Local path in `./models/` or remote HuggingFace model ID |
+| `MODELS_DIR` | `models` | Base directory for local checkpoints |
+| `DEVICE` | `auto` | Execution device: `auto`, `mps`, `cuda`, or `cpu` |
+| `OPTIMIZE` | `auto` | Automatic: `True` only on CUDA; disabled on MPS/CPU |
+| `LOAD_DENOISER` | `false` | Enable post-processing denoiser module |
+| `DEFAULT_CFG_VALUE` | `2.0` | Default Classifier-Free Guidance (CFG) strength |
+| `DEFAULT_TIMESTEPS` | `10` | Default diffusion timesteps |
+| `MAX_AUDIO_SECONDS` | `300` | Maximum audio duration threshold |
+| `REQUEST_TIMEOUT` | `120.0` | API request timeout threshold in seconds |
+| `API_HOST` | `0.0.0.0` | Host IP to bind API server |
+| `API_PORT` | `8000` | Port number to bind API server |
+| `UI_ENABLED` | `true` | Mount Gradio Web UI at server root (`/`) |
+| `UI_HOST` | `127.0.0.1` | Host address for standalone Gradio UI |
+| `UI_PORT` | `7860` | Port number for standalone Gradio UI |
+
+---
+
+## 📄 License
+
+This software is released under the **Apache-2.0** License.
+The VoxCPM2 model architecture and weights are developed by OpenBMB.

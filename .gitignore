@@ -1,0 +1,25 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments & environments
+.venv/
+.env
+
+# Inputs/Outputs & binaries
+inputs/
+outputs/
+batch_out/
+*.wav
+*.pcm
+
+# Models
+models/
+
+# Logs
+*.log
+.DS_Store

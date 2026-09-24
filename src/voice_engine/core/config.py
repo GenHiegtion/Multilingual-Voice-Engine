@@ -1,0 +1,149 @@
+"""Configuration settings, language normalization, and model path resolution."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import ClassVar
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from voice_engine.core.exceptions import UnsupportedLanguageError
+
+log = logging.getLogger("voice_engine.core.config")
+
+SUPPORTED_LANGUAGES: dict[str, str] = {
+    "en": "English",
+    "ar": "Arabic",
+    "es": "Spanish",
+    "fr": "French",
+    "hi": "Hindi",
+    "pt": "Portuguese",
+    "vi": "Vietnamese",
+    "zh": "Chinese",
+}
+
+
+def normalize_language(lang: str) -> str:
+    """Normalize language code (e.g. 'vn' -> 'vi', trimming and lowercasing)."""
+    clean = lang.strip().lower()
+    if clean == "vn":
+        return "vi"
+    return clean
+
+
+def validate_language(lang: str) -> str:
+    """Validate language against SUPPORTED_LANGUAGES and return normalized code.
+
+    Raises:
+        UnsupportedLanguageError: If the language code is not in SUPPORTED_LANGUAGES.
+    """
+    normalized = normalize_language(lang)
+    if normalized not in SUPPORTED_LANGUAGES:
+        valid_list = ", ".join(f"'{k}' ({v})" for k, v in SUPPORTED_LANGUAGES.items())
+        raise UnsupportedLanguageError(
+            f"Unsupported language: '{lang}'. Supported languages are: {valid_list}. "
+            f"Note that 'vn' is automatically normalized to 'vi'."
+        )
+    return normalized
+
+
+def resolve_model_path(model_identifier: str | Path = "models/voxcpm") -> str:
+    """Resolve model location prioritizing local models/ directory over HuggingFace Hub.
+
+    1. If model_identifier is a direct existing local directory or file, return it.
+    2. If 'models/voxcpm' or 'models/VoxCPM2' exists, return it.
+    3. If 'models/' + model_identifier exists, return it.
+    4. Otherwise, return model_identifier string (allowing HuggingFace Hub reference).
+    """
+    raw_path = Path(model_identifier)
+    if raw_path.exists():
+        return str(raw_path)
+
+    for candidate in [Path("models/voxcpm"), Path("models/VoxCPM2"), Path("models") / raw_path.name]:
+        if candidate.exists():
+            return str(candidate)
+
+    return str(model_identifier)
+
+
+class Settings(BaseSettings):
+    """Global application settings for Voice-Engine loaded from environment variables or .env."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    model_name: str = Field(
+        default="models/voxcpm",
+        description="Local directory under models/ or HuggingFace repo ID (e.g. openbmb/VoxCPM2)",
+    )
+    models_dir: Path = Field(
+        default=Path("models"),
+        description="Local directory for storing downloaded model checkpoints",
+    )
+    device: str = Field(
+        default="auto",
+        description="Compute device: 'auto', 'mps', 'cuda', or 'cpu'",
+    )
+    optimize: str = Field(
+        default="auto",
+        description=(
+            "Reserved for future manual override. Currently "
+            "resolve_optimize() dynamically computes this from device."
+        ),
+    )
+    load_denoiser: bool = Field(
+        default=False,
+        description="Whether to load denoiser model for audio enhancement",
+    )
+    default_cfg_value: float = Field(
+        default=2.0,
+        description="Default Classifier-Free Guidance (CFG) scale",
+    )
+    default_timesteps: int = Field(
+        default=10,
+        description="Default diffusion inference steps",
+    )
+    max_audio_seconds: int = Field(
+        default=300,
+        description="Maximum allowed duration limit for synthesized audio in seconds",
+    )
+    request_timeout: float = Field(
+        default=120.0,
+        description="Inference timeout threshold in seconds for API synthesis requests",
+    )
+    output_dir: Path = Field(
+        default=Path("./outputs"),
+        description="Directory for saving output audio files",
+    )
+    api_host: str = Field(
+        default="0.0.0.0",
+        description="Host address to bind REST API server",
+    )
+    api_port: int = Field(
+        default=8000,
+        description="Port number to bind REST API server",
+    )
+    ui_enabled: bool = Field(
+        default=True,
+        description="Whether to mount interactive Gradio Web UI on server root",
+    )
+    ui_host: str = Field(
+        default="127.0.0.1",
+        description="Host address for standalone Gradio Web UI",
+    )
+    ui_port: int = Field(
+        default=7860,
+        description="Port number for standalone Gradio Web UI",
+    )
+
+    languages: ClassVar[dict[str, str]] = SUPPORTED_LANGUAGES
+
+
+def get_settings() -> Settings:
+    """Return a fresh Settings instance."""
+    return Settings()
