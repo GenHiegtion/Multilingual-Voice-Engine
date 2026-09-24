@@ -19,7 +19,7 @@ VALID_FEATURES = {"tts", "voice_design", "voice_clone", "ultimate_clone"}
 
 def get_records_base_dirs() -> tuple[Path, Path]:
     """Retrieve base inputs/ and outputs/ directories from project root."""
-    # Assuming this file is in src/voice_engine/core/
+    # File is located at src/voice_engine/core/recorder.py
     project_root = Path(__file__).resolve().parent.parent.parent.parent
     inputs_dir = project_root / "inputs"
     outputs_dir = project_root / "outputs"
@@ -45,10 +45,6 @@ def init_all_directories() -> None:
     """Pre-create all input and output subdirectories for all 4 features."""
     for feat in VALID_FEATURES:
         ensure_feature_dirs(feat)
-
-
-# Auto-initialize all subdirectories on module import
-init_all_directories()
 
 
 def make_session_id() -> str:

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from voice_engine.core.audio import (
+    audio_to_pcm_bytes,
+    audio_to_wav_bytes,
+)
 from voice_engine.core.config import (
     SUPPORTED_LANGUAGES,
     Settings,
@@ -15,11 +19,7 @@ from voice_engine.core.device import (
     resolve_optimize,
     safe_inference,
 )
-from voice_engine.core.engine import (
-    VoiceEngine,
-    audio_to_pcm_bytes,
-    audio_to_wav_bytes,
-)
+from voice_engine.core.engine import VoiceEngine
 from voice_engine.core.exceptions import (
     AudioTooLongError,
     InferenceTimeoutError,
