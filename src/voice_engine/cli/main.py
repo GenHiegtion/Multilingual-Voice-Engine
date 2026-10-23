@@ -49,8 +49,8 @@ def design(
     ] = None,
     lang: Annotated[
         str,
-        typer.Option("--lang", "-l", help="Language code (en, vi, vn, zh, fr, es, pt, hi, ar)"),
-    ] = "en",
+        typer.Option("--lang", "-l", help="Language code ('auto' or en, vi, zh, fr, es, pt, hi, ar)"),
+    ] = "auto",
     output: Annotated[
         Path,
         typer.Option("--output", "-o", help="Output audio file path (.wav)"),
@@ -101,8 +101,8 @@ def clone(
     ] = None,
     lang: Annotated[
         str,
-        typer.Option("--lang", "-l", help="Language code (en, vi, vn, zh, fr, es, pt, hi, ar)"),
-    ] = "en",
+        typer.Option("--lang", "-l", help="Language code ('auto' or en, vi, zh, fr, es, pt, hi, ar)"),
+    ] = "auto",
     output: Annotated[
         Path,
         typer.Option("--output", "-o", help="Output audio file path (.wav)"),
@@ -153,7 +153,9 @@ def batch(
         Path | None,
         typer.Option("--ref", "-r", help="Optional reference audio for cloning"),
     ] = None,
-    lang: Annotated[str, typer.Option("--lang", "-l", help="Language code")] = "en",
+    lang: Annotated[
+        str, typer.Option("--lang", "-l", help="Language code ('auto' or specific code)")
+    ] = "auto",
 ) -> None:
     """Batch synthesize multiple texts from an input file."""
     if not input_file.exists():
@@ -280,15 +282,15 @@ def info() -> None:
 
     console.print(table)
 
-    lang_table = Table(title="Supported Languages (8)", show_header=True, header_style="bold cyan")
+    lang_table = Table(title="Supported Languages (8 + auto)", show_header=True, header_style="bold cyan")
     lang_table.add_column("Code", style="green", width=10)
     lang_table.add_column("Language Name", style="white")
 
+    lang_table.add_row("auto", "Auto Detect / Multilingual")
     for code, name in SUPPORTED_LANGUAGES.items():
         lang_table.add_row(code, name)
 
     console.print(lang_table)
-    console.print("[dim]Note: 'vn' is accepted as user input and automatically normalized to 'vi'.[/dim]")
 
 
 if __name__ == "__main__":

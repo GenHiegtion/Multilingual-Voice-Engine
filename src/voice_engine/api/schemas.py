@@ -32,8 +32,8 @@ class TTSRequest(BaseModel):
         description="Speech rate speed modifier (reserved for OpenAI compatibility)",
     )
     language: str = Field(
-        default="en",
-        description="Language code (en, vi, vn, zh, fr, es, pt, hi, ar)",
+        default="auto",
+        description="Language code ('auto' for multilingual/auto-detect, or en, vi, zh, fr, es, pt, hi, ar)",
     )
     stream: bool = Field(
         default=False,
@@ -67,8 +67,8 @@ class VoiceDesignRequest(BaseModel):
         min_length=1,
     )
     language: str = Field(
-        default="en",
-        description="Language code",
+        default="auto",
+        description="Language code ('auto' or specific code)",
     )
     cfg_value: float = Field(
         default=2.0,
@@ -107,8 +107,8 @@ class BatchTTSRequest(BaseModel):
         description="Optional voice description applied to all items",
     )
     language: str = Field(
-        default="en",
-        description="Language code",
+        default="auto",
+        description="Language code ('auto' or specific code)",
     )
     cfg_value: float = Field(
         default=2.0,

@@ -87,6 +87,33 @@ class VoiceEngine:
             return
 
         model_path = resolve_model_path(self.model_name)
+        target_path = Path(model_path)
+        is_local_ready = target_path.exists() and (target_path / "model.safetensors").exists()
+        if not is_local_ready and getattr(self.config, "auto_download", True):
+            dest_dir = target_path if str(target_path).startswith("models") else Path("models/voxcpm")
+            if not (dest_dir / "model.safetensors").exists():
+                repo_id = (
+                    self.model_name
+                    if "/" in self.model_name and not str(self.model_name).startswith("models")
+                    else "openbmb/VoxCPM2"
+                )
+                log.info(
+                    "Local checkpoint not found at '%s'. Automatically downloading '%s' into '%s'...",
+                    dest_dir,
+                    repo_id,
+                    dest_dir,
+                )
+                from huggingface_hub import snapshot_download
+
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                snapshot_download(
+                    repo_id=repo_id,
+                    local_dir=str(dest_dir),
+                    local_dir_use_symlinks=False,
+                )
+                model_path = str(dest_dir)
+                log.info("VoxCPM model successfully downloaded to %s.", dest_dir)
+
         log.info(
             "Loading VoxCPM model from '%s' on device '%s' (optimize=%s, load_denoiser=%s)...",
             model_path,
@@ -118,7 +145,7 @@ class VoiceEngine:
             self.load_model()
 
     def _validate_language(self, language: str) -> str:
-        """Validate and normalize language code (e.g. 'vn' -> 'vi')."""
+        """Validate and normalize language code (e.g. ISO 639-1 'vi')."""
         return validate_language(language)
 
     def _validate_length(self, text: str) -> None:
@@ -192,7 +219,7 @@ class VoiceEngine:
     def synthesize(
         self,
         text: str,
-        language: str = "en",
+        language: str = "auto",
         voice_description: str | None = None,
         reference_wav: str | Path | None = None,
         prompt_wav: str | Path | None = None,
@@ -224,6 +251,11 @@ class VoiceEngine:
 
         start_time = time.perf_counter()
         first_chunk_time: float | None = None
+        chunk_intervals: list[float] = []
+        last_chunk_time: float = start_time
+        chunk_count = 0
+        chunk_duration = 0.0
+
         log.info(
             "Starting synthesis (length: %d chars, lang: %s, timesteps: %d, speed: %.2fx)",
             len(text),
@@ -233,15 +265,24 @@ class VoiceEngine:
         )
 
         def _call_generate() -> np.ndarray:
-            nonlocal first_chunk_time
+            nonlocal first_chunk_time, last_chunk_time, chunk_count, chunk_duration
             if hasattr(self._voxcpm, "_generate") and callable(self._voxcpm._generate):
                 chunks: list[np.ndarray] = []
                 for chunk in self._voxcpm._generate(**kwargs, streaming=True):
+                    now = time.perf_counter()
+                    chunk_count += 1
                     if first_chunk_time is None:
-                        first_chunk_time = time.perf_counter()
+                        first_chunk_time = now
+                    else:
+                        chunk_intervals.append(now - last_chunk_time)
+                    last_chunk_time = now
+
                     if isinstance(chunk, tuple):
                         chunk = chunk[0]
-                    chunks.append(np.asarray(chunk, dtype=np.float32))
+                    arr = np.asarray(chunk, dtype=np.float32)
+                    if chunk_duration == 0.0 and len(arr) > 0:
+                        chunk_duration = len(arr) / max(self.sample_rate, 1)
+                    chunks.append(arr)
                 if chunks:
                     return np.concatenate(chunks, axis=-1)
 
@@ -275,12 +316,16 @@ class VoiceEngine:
         end_time = time.perf_counter()
         elapsed = end_time - start_time
         ttfc = (first_chunk_time - start_time) if first_chunk_time is not None else elapsed
+        avg_chunk_interval = sum(chunk_intervals) / len(chunk_intervals) if chunk_intervals else 0.0
         audio_duration = float(len(audio) / max(self.sample_rate, 1))
         rtf = elapsed / max(audio_duration, 0.001)
 
         self.last_metrics = {
             "total_time_seconds": round(elapsed, 3),
             "time_to_first_chunk_seconds": round(ttfc, 3),
+            "avg_chunk_interval_seconds": round(avg_chunk_interval, 3),
+            "chunk_duration_seconds": round(chunk_duration, 3),
+            "chunk_count": chunk_count,
             "audio_duration_seconds": round(audio_duration, 3),
             "real_time_factor": round(rtf, 2),
             "sample_rate": self.sample_rate,
@@ -289,11 +334,15 @@ class VoiceEngine:
             "speed": round(float(speed), 2),
         }
 
+        interval_msg = f", inter-chunk: avg {avg_chunk_interval:.3f}s" if chunk_count > 1 else ""
+        chunk_dur_msg = f" [chunk audio: {chunk_duration:.2f}s]" if chunk_duration > 0 else ""
         log.info(
-            "Synthesis finished in %.2fs (Time to first sound: %.2fs, audio: %.2fs, "
+            "Synthesis finished in %.2fs (Time to first sound: %.2fs%s%s, audio: %.2fs, "
             "RTF: %.2fx, speed: %.2fx) | chars=%d, lang=%s",
             elapsed,
             ttfc,
+            interval_msg,
+            chunk_dur_msg,
             audio_duration,
             rtf,
             speed,
@@ -308,7 +357,7 @@ class VoiceEngine:
     def synthesize_streaming(
         self,
         text: str,
-        language: str = "en",
+        language: str = "auto",
         voice_description: str | None = None,
         reference_wav: str | Path | None = None,
         prompt_wav: str | Path | None = None,
@@ -347,21 +396,35 @@ class VoiceEngine:
             def _stream_gen() -> Iterator[bytes]:
                 nonlocal first_chunk_time
                 chunk_count = 0
+                last_time = start_time
+                intervals: list[float] = []
                 for chunk in self._voxcpm._generate(**kwargs, streaming=True):
-                    if first_chunk_time is None:
-                        first_chunk_time = time.perf_counter()
-                        ttfc = first_chunk_time - start_time
-                        log.info("First streaming audio chunk generated in %.2fs", ttfc)
+                    now = time.perf_counter()
                     chunk_count += 1
+                    if first_chunk_time is None:
+                        first_chunk_time = now
+                        ttfc = first_chunk_time - start_time
+                        log.info("First streaming audio chunk generated in %.2fs (Time to first sound)", ttfc)
+                    else:
+                        interval = now - last_time
+                        intervals.append(interval)
+                        log.debug(
+                            "Streaming chunk %d yielded (interval: %.3fs)",
+                            chunk_count,
+                            interval,
+                        )
+                    last_time = now
                     if isinstance(chunk, tuple):
                         chunk = chunk[0]
                     chunk_arr = np.asarray(chunk, dtype=np.float32)
                     yield audio_to_pcm_bytes(chunk_arr)
                 total_elapsed = time.perf_counter() - start_time
+                avg_interval = sum(intervals) / len(intervals) if intervals else 0.0
                 log.info(
-                    "Streaming synthesis finished in %.2fs (%d chunks yielded)",
+                    "Streaming synthesis finished in %.2fs (%d chunks yielded, avg chunk interval: %.3fs)",
                     total_elapsed,
                     chunk_count,
+                    avg_interval,
                 )
 
             yield from _stream_gen()

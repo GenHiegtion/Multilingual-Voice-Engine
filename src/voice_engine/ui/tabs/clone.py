@@ -78,7 +78,7 @@ def build_voice_clone_tab(engine: VoiceEngine, lang_choices: list[tuple[str, str
                     placeholder="Enthusiastic, cheerful, professional",
                 )
                 with gr.Row():
-                    vc_lang = gr.Dropdown(choices=lang_choices, value="en", label="Language")
+                    vc_lang = gr.Dropdown(choices=lang_choices, value="auto", label="Language")
                     vc_seed = gr.Number(label="Seed (-1 for random)", value=-1, precision=0)
                 with gr.Accordion("Advanced Settings", open=False), gr.Row():
                     vc_speed = gr.Slider(

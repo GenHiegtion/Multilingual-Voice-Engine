@@ -61,17 +61,20 @@ def test_safe_inference_other_error():
 
 
 def test_language_normalization_and_validation():
-    """Verify 8 supported languages + 'vn' normalization to 'vi'."""
-    assert normalize_language("vn") == "vi"
-    assert normalize_language(" VN ") == "vi"
+    """Verify supported languages normalization and validation."""
     assert normalize_language("vi") == "vi"
+    assert normalize_language(" VI ") == "vi"
+    assert normalize_language(" EN ") == "en"
+    assert normalize_language(" AUTO ") == "auto"
+
+    # 'auto' mode must be valid
+    assert validate_language("auto") == "auto"
+    assert validate_language(" AUTO ") == "auto"
 
     # All 8 languages must be valid
     for lang in SUPPORTED_LANGUAGES:
         assert validate_language(lang) == lang
-
-    # 'vn' alias must validate and return 'vi'
-    assert validate_language("vn") == "vi"
+        assert validate_language(lang.upper()) == lang
 
     # Unsupported language must raise UnsupportedLanguageError
     with pytest.raises(UnsupportedLanguageError) as excinfo:

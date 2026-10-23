@@ -81,7 +81,7 @@ def build_ultimate_clone_tab(engine: VoiceEngine, lang_choices: list[tuple[str, 
                     lines=3,
                 )
                 with gr.Row():
-                    uc_lang = gr.Dropdown(choices=lang_choices, value="en", label="Language")
+                    uc_lang = gr.Dropdown(choices=lang_choices, value="auto", label="Language")
                     uc_seed = gr.Number(label="Seed (-1 for random)", value=-1, precision=0)
                 with gr.Accordion("Advanced Settings", open=False), gr.Row():
                     uc_speed = gr.Slider(

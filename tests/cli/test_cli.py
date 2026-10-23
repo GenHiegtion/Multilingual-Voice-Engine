@@ -64,7 +64,7 @@ def test_cli_design_mocked(tmp_path: Path):
                 "--control",
                 "Warm female voice",
                 "--lang",
-                "vn",
+                "vi",
                 "-o",
                 str(out_wav),
             ],
