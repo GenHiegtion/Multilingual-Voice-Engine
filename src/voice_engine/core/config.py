@@ -26,27 +26,26 @@ SUPPORTED_LANGUAGES: dict[str, str] = {
 
 
 def normalize_language(lang: str) -> str:
-    """Normalize language code (e.g. 'vn' -> 'vi', trimming and lowercasing)."""
-    clean = lang.strip().lower()
-    if clean == "vn":
-        return "vi"
-    return clean
+    """Normalize language code by trimming whitespace and converting to lowercase."""
+    return lang.strip().lower()
 
 
 def validate_language(lang: str) -> str:
     """Validate language against SUPPORTED_LANGUAGES and return normalized code.
 
+    Accepts 'auto' for automatic multilingual synthesis or any code in SUPPORTED_LANGUAGES.
+
     Raises:
-        UnsupportedLanguageError: If the language code is not in SUPPORTED_LANGUAGES.
+        UnsupportedLanguageError: If the language code is not in SUPPORTED_LANGUAGES and not 'auto'.
     """
     normalized = normalize_language(lang)
-    if normalized not in SUPPORTED_LANGUAGES:
-        valid_list = ", ".join(f"'{k}' ({v})" for k, v in SUPPORTED_LANGUAGES.items())
-        raise UnsupportedLanguageError(
-            f"Unsupported language: '{lang}'. Supported languages are: {valid_list}. "
-            f"Note that 'vn' is automatically normalized to 'vi'."
-        )
-    return normalized
+    if normalized == "auto" or normalized in SUPPORTED_LANGUAGES:
+        return normalized
+
+    valid_list = ", ".join(f"'{k}' ({v})" for k, v in SUPPORTED_LANGUAGES.items())
+    raise UnsupportedLanguageError(
+        f"Unsupported language: '{lang}'. Supported languages are: {valid_list}, or 'auto'."
+    )
 
 
 def resolve_model_path(model_identifier: str | Path = "models/voxcpm") -> str:
@@ -84,6 +83,10 @@ class Settings(BaseSettings):
     models_dir: Path = Field(
         default=Path("models"),
         description="Local directory for storing downloaded model checkpoints",
+    )
+    auto_download: bool = Field(
+        default=True,
+        description="Whether to automatically download model weights if not found locally",
     )
     device: str = Field(
         default="auto",

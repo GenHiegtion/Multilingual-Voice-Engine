@@ -148,7 +148,7 @@ async def voice_design(
 async def voice_clone(
     audio_file: UploadFile = File(..., description="Reference audio file (WAV format recommended)"),
     text: str = Form(..., description="Text content to speak"),
-    language: str = Form("en", description="Language code"),
+    language: str = Form("auto", description="Language code"),
     prompt_text: str | None = Form(
         None,
         description="Transcript of the reference audio (enables Ultimate Cloning)",

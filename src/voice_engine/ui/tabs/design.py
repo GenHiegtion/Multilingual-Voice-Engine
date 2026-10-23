@@ -74,7 +74,7 @@ def build_voice_design_tab(engine: VoiceEngine, lang_choices: list[tuple[str, st
                     lines=2,
                 )
                 with gr.Row():
-                    vd_lang = gr.Dropdown(choices=lang_choices, value="en", label="Language")
+                    vd_lang = gr.Dropdown(choices=lang_choices, value="auto", label="Language")
                     vd_seed = gr.Number(label="Seed (-1 for random)", value=-1, precision=0)
                 with gr.Accordion("Advanced Settings", open=False), gr.Row():
                     vd_speed = gr.Slider(

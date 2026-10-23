@@ -84,7 +84,7 @@ def build_tts_tab(engine: VoiceEngine, lang_choices: list[tuple[str, str]]) -> N
                 with gr.Row():
                     tts_lang = gr.Dropdown(
                         choices=lang_choices,
-                        value="en",
+                        value="auto",
                         label="Language",
                     )
                     tts_seed = gr.Number(label="Seed (-1 for random)", value=-1, precision=0)

@@ -20,8 +20,9 @@ from voice_engine.ui.tabs import (
     format_audio_for_gradio,
 )
 
-LANG_CHOICES = [(f"{code} - {name}", code) for code, name in SUPPORTED_LANGUAGES.items()]
-LANG_CHOICES.append(("vn - Vietnamese (alias)", "vn"))
+LANG_CHOICES = [("auto - Auto Detect / Multilingual", "auto")] + [
+    (f"{code} - {name}", code) for code, name in SUPPORTED_LANGUAGES.items()
+]
 
 
 def create_ui(engine: VoiceEngine | None = None, config: Settings | None = None) -> Any:

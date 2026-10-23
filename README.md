@@ -16,13 +16,14 @@
 
 ---
 
-## 🌐 Supported Languages (8)
+## 🌐 Supported Languages (8 + Auto)
 
-Voice-Engine officially supports 8 major world languages and automatically normalizes the alias `vn` to standard ISO `vi`:
+Voice-Engine officially supports 8 major world languages plus `auto` for automatic language detection and code-switching / multilingual speech:
 
 | Code | Language | Native Name | Notes |
 |:---:|---|---|---|
-| `vi` / `vn` | Vietnamese | Tiếng Việt | Natural tonal inflections, alias `vn` normalized to `vi` |
+| `auto` | Auto Detect / Multilingual | Tự động | Automatic language detection & mixed-language synthesis |
+| `vi` | Vietnamese | Tiếng Việt | Natural tonal inflections |
 | `en` | English | English | International pronunciation standard |
 | `zh` | Chinese | 中文 | Standard Mandarin tone and syllable handling |
 | `fr` | French | Français | Accurate liaison and phonetics |

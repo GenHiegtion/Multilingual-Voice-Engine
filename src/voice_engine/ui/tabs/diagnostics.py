@@ -35,9 +35,10 @@ def build_settings_tab(cfg: Settings, engine: VoiceEngine) -> None:
             - **Max Audio Limit:** `{cfg.max_audio_seconds}s`
             - **Request Timeout:** `{cfg.request_timeout}s`
 
-            ### 🌐 Supported Languages (8)
-            `en` (English), `vi` / `vn` (Vietnamese), `zh` (Chinese), `fr` (French),
-            `es` (Spanish), `pt` (Portuguese), `hi` (Hindi), `ar` (Arabic)
+            ### 🌐 Supported Languages (8 + auto)
+            `auto` (Auto Detect / Multilingual), `vi` (Vietnamese), `en` (English),
+            `zh` (Chinese), `fr` (French), `es` (Spanish), `pt` (Portuguese),
+            `hi` (Hindi), `ar` (Arabic)
             """
         )
 

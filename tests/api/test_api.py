@@ -77,6 +77,20 @@ def test_tts_speech_endpoint_streaming(api_client: TestClient):
     assert len(resp.content) % 2 == 0
 
 
+def test_tts_speech_endpoint_auto_language(api_client: TestClient):
+    """Verify POST /v1/audio/speech works with language='auto'."""
+    payload = {
+        "model": "voice-engine",
+        "input": "Xin chào, this is auto language test",
+        "language": "auto",
+        "stream": False,
+    }
+    resp = api_client.post("/v1/audio/speech", json=payload)
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "audio/wav"
+    assert len(resp.content) > 44
+
+
 def test_tts_speech_unsupported_language_returns_400(api_client: TestClient):
     """Verify UnsupportedLanguageError is mapped to HTTP 400."""
     payload = {
@@ -134,7 +148,7 @@ def test_voice_design_endpoint(api_client: TestClient):
     payload = {
         "text": "Xin chào, tôi là giọng được thiết kế",
         "voice_description": "Giọng nữ nhẹ nhàng, truyền cảm",
-        "language": "vn",
+        "language": "vi",
     }
     resp = api_client.post("/v1/voice/design", json=payload)
     assert resp.status_code == 200
