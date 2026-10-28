@@ -310,3 +310,21 @@ def test_tag_at_end_of_text_merges_into_previous_sentence() -> None:
     assert len(chunks) == 1, "Trailing tag must not become a separate chunk"
     assert "Xin chào bạn." in chunks[0].text
     assert "[laughter]" in chunks[0].text
+
+
+def test_streaming_orphan_short_sentence_does_not_repeat_previous_text() -> None:
+    """Flushing an orphan short sentence must NOT re-emit previously yielded text."""
+    chunker = StreamingChunker(lang="en")
+    # Feed a first long sentence that exceeds first_block_min_sec (1.2s)
+    c1 = chunker.feed("This is a complete sentence that exceeds the first block minimum length threshold. ")
+    assert len(c1) == 1
+    first_chunk_text = c1[0].text
+
+    # Feed an orphan short sentence (<1.2s) and flush
+    c2 = chunker.feed("Yes. ")
+    c3 = chunker.flush()
+    trailing_chunks = c2 + c3
+    assert len(trailing_chunks) == 1
+    # Trailing chunk must be ONLY the orphan text, never repeating the first chunk text
+    assert trailing_chunks[0].text == "Yes."
+    assert first_chunk_text not in trailing_chunks[0].text

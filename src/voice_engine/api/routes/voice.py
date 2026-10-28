@@ -7,13 +7,13 @@ import contextlib
 import logging
 import os
 import tempfile
-from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from voice_engine.api.schemas import VoiceDesignRequest
+from voice_engine.api.stream import stream_audio_chunks
 from voice_engine.core.audio import audio_to_wav_bytes
 from voice_engine.core.engine import VoiceEngine
 from voice_engine.core.exceptions import InferenceTimeoutError
@@ -47,6 +47,7 @@ def get_inference_lock(request: Request) -> asyncio.Lock:
 @router.post("/design")
 async def voice_design(
     req: VoiceDesignRequest,
+    request: Request,
     engine: VoiceEngine = Depends(get_engine),
     lock: asyncio.Lock = Depends(get_inference_lock),
 ) -> Response:
@@ -54,46 +55,21 @@ async def voice_design(
     deadline = engine.config.request_timeout
 
     if req.stream:
-
-        async def _stream_design_gen() -> AsyncIterator[bytes]:
-            loop = asyncio.get_running_loop()
-            queue: asyncio.Queue[bytes | None | Exception] = asyncio.Queue(maxsize=16)
-
-            def _worker() -> None:
-                try:
-                    for chunk in engine.synthesize_streaming(
-                        text=req.text,
-                        language=req.language,
-                        voice_description=req.voice_description,
-                        cfg_value=req.cfg_value,
-                        timesteps=req.timesteps,
-                        seed=req.seed,
-                    ):
-                        asyncio.run_coroutine_threadsafe(queue.put(chunk), loop).result()
-                except Exception as err:
-                    asyncio.run_coroutine_threadsafe(queue.put(err), loop).result()
-                finally:
-                    asyncio.run_coroutine_threadsafe(queue.put(None), loop).result()
-
-            async with lock:
-                worker_future = loop.run_in_executor(None, _worker)
-                try:
-                    while True:
-                        item = await asyncio.wait_for(queue.get(), timeout=deadline)
-                        if item is None:
-                            break
-                        if isinstance(item, Exception):
-                            raise item
-                        yield item
-                    await worker_future
-                except TimeoutError as err:
-                    log.error("Voice design streaming timed out after %fs", deadline)
-                    raise InferenceTimeoutError(
-                        f"Streaming voice design timed out after {deadline}s"
-                    ) from err
-
         return StreamingResponse(
-            _stream_design_gen(),
+            stream_audio_chunks(
+                generator_fn=lambda cancel_event: engine.synthesize_streaming(
+                    text=req.text,
+                    language=req.language,
+                    voice_description=req.voice_description,
+                    cfg_value=req.cfg_value,
+                    timesteps=req.timesteps,
+                    seed=req.seed,
+                    cancel_event=cancel_event,
+                ),
+                lock=lock,
+                deadline=deadline,
+                request=request,
+            ),
             media_type="audio/pcm",
             headers={
                 "Content-Type": "audio/pcm",
@@ -146,6 +122,7 @@ async def voice_design(
 
 @router.post("/clone")
 async def voice_clone(
+    request: Request,
     audio_file: UploadFile = File(..., description="Reference audio file (WAV format recommended)"),
     text: str = Form(..., description="Text content to speak"),
     language: str = Form("auto", description="Language code"),
@@ -201,49 +178,29 @@ async def voice_clone(
 
     if stream:
 
-        async def _stream_clone_gen() -> AsyncIterator[bytes]:
-            loop = asyncio.get_running_loop()
-            queue: asyncio.Queue[bytes | None | Exception] = asyncio.Queue(maxsize=16)
-
-            def _worker() -> None:
-                try:
-                    for chunk in engine.synthesize_streaming(
-                        text=text,
-                        language=language,
-                        voice_description=voice_description,
-                        reference_wav=tmp_path if prompt_text is None else None,
-                        prompt_wav=tmp_path if prompt_text is not None else None,
-                        prompt_text=prompt_text,
-                        cfg_value=cfg_value,
-                        timesteps=timesteps,
-                        seed=seed,
-                    ):
-                        asyncio.run_coroutine_threadsafe(queue.put(chunk), loop).result()
-                except Exception as err:
-                    asyncio.run_coroutine_threadsafe(queue.put(err), loop).result()
-                finally:
-                    asyncio.run_coroutine_threadsafe(queue.put(None), loop).result()
-
-            async with lock:
-                worker_future = loop.run_in_executor(None, _worker)
-                try:
-                    while True:
-                        item = await asyncio.wait_for(queue.get(), timeout=deadline)
-                        if item is None:
-                            break
-                        if isinstance(item, Exception):
-                            raise item
-                        yield item
-                    await worker_future
-                except TimeoutError as err:
-                    log.error("Voice clone streaming timed out after %fs", deadline)
-                    raise InferenceTimeoutError(f"Streaming voice clone timed out after {deadline}s") from err
-                finally:
-                    with contextlib.suppress(OSError):
-                        os.unlink(tmp_path)
+        def _cleanup_tmp():
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_path)
 
         return StreamingResponse(
-            _stream_clone_gen(),
+            stream_audio_chunks(
+                generator_fn=lambda cancel_event: engine.synthesize_streaming(
+                    text=text,
+                    language=language,
+                    voice_description=voice_description,
+                    reference_wav=tmp_path if prompt_text is None else None,
+                    prompt_wav=tmp_path if prompt_text is not None else None,
+                    prompt_text=prompt_text,
+                    cfg_value=cfg_value,
+                    timesteps=timesteps,
+                    seed=seed,
+                    cancel_event=cancel_event,
+                ),
+                lock=lock,
+                deadline=deadline,
+                request=request,
+                cleanup_fn=_cleanup_tmp,
+            ),
             media_type="audio/pcm",
             headers={
                 "Content-Type": "audio/pcm",

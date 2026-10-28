@@ -16,6 +16,21 @@ log = logging.getLogger("voice_engine.core.voxcpm_adapter")
 __all__ = ["PromptCacheLRU", "VoxCPMAdapter"]
 
 
+def _to_numpy_audio(data: Any) -> np.ndarray:
+    """Safely convert model output piece (tensor, tuple, array) to float32 NumPy array."""
+    if isinstance(data, tuple):
+        data = data[0]
+    if hasattr(data, "detach"):
+        data = data.detach()
+    if hasattr(data, "squeeze") and getattr(data, "ndim", 0) > 1:
+        data = data.squeeze(0)
+    if hasattr(data, "cpu"):
+        data = data.cpu()
+    if hasattr(data, "numpy"):
+        data = data.numpy()
+    return np.asarray(data, dtype=np.float32)
+
+
 class PromptCacheLRU:
     """Thread-safe LRU cache for VoxCPM prompt caches and reference audio features."""
 
@@ -158,10 +173,7 @@ class VoxCPMAdapter:
                         if cancel_event is not None and cancel_event.is_set():
                             log.info("Generation cancelled during chunk streaming.")
                             return
-                        wav = item[0] if isinstance(item, tuple) else item
-                        if hasattr(wav, "squeeze"):
-                            wav = wav.squeeze(0).cpu().numpy()
-                        yield np.asarray(wav, dtype=np.float32)
+                        yield _to_numpy_audio(item)
                 finally:
                     if hasattr(generate_result, "close") and callable(generate_result.close):
                         generate_result.close()
@@ -183,9 +195,7 @@ class VoxCPMAdapter:
                         if cancel_event is not None and cancel_event.is_set():
                             log.info("Generation cancelled during chunk streaming.")
                             return
-                        if isinstance(chunk, tuple):
-                            chunk = chunk[0]
-                        yield np.asarray(chunk, dtype=np.float32)
+                        yield _to_numpy_audio(chunk)
                 finally:
                     if hasattr(inner, "close") and callable(inner.close):
                         inner.close()

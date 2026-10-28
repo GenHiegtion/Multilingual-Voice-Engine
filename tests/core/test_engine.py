@@ -163,13 +163,13 @@ def test_settings_unprefixed_env_vars(monkeypatch: pytest.MonkeyPatch):
     """Verify Settings loads unprefixed environment variables (e.g. MODEL_NAME, DEVICE)."""
     monkeypatch.setenv("MODEL_NAME", "custom/model")
     monkeypatch.setenv("DEVICE", "cpu")
-    monkeypatch.setenv("DEFAULT_TIMESTEPS", "15")
+    monkeypatch.setenv("RECORD_SESSIONS", "false")
     monkeypatch.setenv("REQUEST_TIMEOUT", "60.0")
 
     settings = Settings()
     assert settings.model_name == "custom/model"
     assert settings.device == "cpu"
-    assert settings.default_timesteps == 15
+    assert settings.record_sessions is False
     assert settings.request_timeout == 60.0
 
 
@@ -296,3 +296,31 @@ def test_cancel_event_streaming(test_engine: VoiceEngine):
         )
     )
     assert len(chunks) == 0
+
+
+def test_seed_sets_torch_manual_seed(test_engine: VoiceEngine):
+    """Verify passing seed sets PyTorch RNG state deterministically."""
+    import torch
+
+    test_engine.synthesize("Hello deterministic", language="en", seed=12345)
+    state1 = torch.get_rng_state()
+
+    test_engine.synthesize("Hello deterministic", language="en", seed=12345)
+    state2 = torch.get_rng_state()
+
+    assert torch.equal(state1, state2)
+
+
+def test_resolve_device_priority_order(monkeypatch: pytest.MonkeyPatch):
+    """Verify priority: CUDA -> MPS -> CPU."""
+    monkeypatch.setattr("torch.cuda.is_available", lambda: True)
+    monkeypatch.setattr("torch.backends.mps.is_available", lambda: True)
+    assert resolve_device("auto") == "cuda"
+
+    monkeypatch.setattr("torch.cuda.is_available", lambda: False)
+    monkeypatch.setattr("torch.backends.mps.is_available", lambda: True)
+    assert resolve_device("auto") == "mps"
+
+    monkeypatch.setattr("torch.cuda.is_available", lambda: False)
+    monkeypatch.setattr("torch.backends.mps.is_available", lambda: False)
+    assert resolve_device("auto") == "cpu"
