@@ -289,7 +289,7 @@ All code formatting, linting, and automated testing are unified into a single sc
 This script automatically:
 1. Formats all code using Ruff (which natively enforces the Black formatting standard).
 2. Fixes and validates lint rules.
-3. Runs the full test suite (27 tests).
+3. Runs the full test suite (89 tests).
 4. Automatically cleans up `.pytest_cache` and `.ruff_cache` temporary directories.
 
 > **Note on Ruff vs Black**: Ruff's formatter was designed from the ground up as a 100% compatible drop-in replacement for Black, executing 10-100x faster in Rust. Running Black alongside Ruff is redundant.
@@ -300,14 +300,11 @@ This script automatically:
 
 | Variable | Default | Description |
 |---|---|---|
-| `MODEL_NAME` | `models/voxcpm` | Local path in `./models/` or remote HuggingFace model ID |
-| `MODELS_DIR` | `models` | Base directory for local checkpoints |
-| `DEVICE` | `auto` | Execution device: `auto`, `mps`, `cuda`, or `cpu` |
-| `OPTIMIZE` | `auto` | Automatic: `True` only on CUDA; disabled on MPS/CPU |
+| `DEVICE` | `auto` | Execution device priority: `auto` (CUDA -> MPS -> CPU), `cuda`, `mps`, or `cpu` |
 | `LOAD_DENOISER` | `false` | Enable post-processing denoiser module |
-| `DEFAULT_CFG_VALUE` | `2.0` | Default Classifier-Free Guidance (CFG) strength |
-| `DEFAULT_TIMESTEPS` | `10` | Default diffusion timesteps |
+| `RECORD_SESSIONS` | `true` | Save audio output and metadata to disk (set `false` on production) |
 | `MAX_AUDIO_SECONDS` | `300` | Maximum audio duration threshold |
+| `OUTPUT_DIR` | `./outputs` | Directory for saving audio records and outputs |
 | `REQUEST_TIMEOUT` | `120.0` | API request timeout threshold in seconds |
 | `API_HOST` | `0.0.0.0` | Host IP to bind API server |
 | `API_PORT` | `8000` | Port number to bind API server |

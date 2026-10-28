@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import time
@@ -203,6 +204,16 @@ class VoiceEngine:
         except Exception as exc:
             log.warning("VoxCPM warm-up encountered an error: %s (non-fatal, continuing)", exc)
 
+    def _apply_seed(self, seed: int | None) -> None:
+        """Set random seeds across torch devices for reproducible synthesis."""
+        if seed is not None:
+            torch.manual_seed(seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(seed)
+            if hasattr(torch, "mps") and hasattr(torch.mps, "manual_seed"):
+                with contextlib.suppress(Exception):
+                    torch.mps.manual_seed(seed)
+
     def synthesize(
         self,
         text: str,
@@ -222,6 +233,7 @@ class VoiceEngine:
     ) -> np.ndarray | tuple[np.ndarray, dict[str, Any]]:
         """Synchronously synthesize speech from text using unified sentence chunking."""
         self._ensure_loaded()
+        self._apply_seed(seed)
         norm_lang = self._validate_language(language)
         self._validate_length(text)
 
@@ -312,13 +324,7 @@ class VoiceEngine:
                 output_sample_rate=output_sample_rate,
             )
 
-        try:
-            audio = safe_inference(_synthesize_all_blocks, primary_device=self._device)
-        finally:
-            if self._device == "mps" and hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache"):
-                torch.mps.empty_cache()
-            elif self._device.startswith("cuda") and torch.cuda.is_available():
-                torch.cuda.empty_cache()
+        audio = safe_inference(_synthesize_all_blocks, primary_device=self._device)
 
         if not isinstance(audio, np.ndarray):
             audio = np.asarray(audio, dtype=np.float32)
@@ -386,6 +392,7 @@ class VoiceEngine:
     ) -> Iterator[bytes]:
         """Yield raw PCM audio bytes (int16, mono) with 2-tier tag-aware chunking."""
         self._ensure_loaded()
+        self._apply_seed(seed)
         norm_lang = self._validate_language(language)
 
         chunks = split_text(text, lang=norm_lang, default_style=voice_description)
@@ -427,76 +434,69 @@ class VoiceEngine:
             timesteps,
         )
 
-        try:
-            for chunk in chunks:
-                if cancel_event is not None and cancel_event.is_set():
-                    log.info("Streaming synthesis cancelled before block generation.")
-                    break
+        for chunk in chunks:
+            if cancel_event is not None and cancel_event.is_set():
+                log.info("Streaming synthesis cancelled before block generation.")
+                break
 
-                chunk_est = estimate_sec(chunk.text)
-                if accumulated_est_sec + chunk_est > max_sec:
-                    log.warning(
-                        "Total streaming audio duration reached safety limit of %ds, stopping generation.",
-                        max_sec,
-                    )
-                    break
-                accumulated_est_sec += chunk_est
+            chunk_est = estimate_sec(chunk.text)
+            if accumulated_est_sec + chunk_est > max_sec:
+                log.warning(
+                    "Total streaming audio duration reached safety limit of %ds, stopping generation.",
+                    max_sec,
+                )
+                break
+            accumulated_est_sec += chunk_est
 
-                if clone_mode == "controllable" and chunk.style:
-                    block_text = f"({chunk.style}){chunk.text}"
-                else:
-                    block_text = chunk.text
+            if clone_mode == "controllable" and chunk.style:
+                block_text = f"({chunk.style}){chunk.text}"
+            else:
+                block_text = chunk.text
 
-                gen_kwargs: dict[str, Any] = {
-                    "cfg_value": cfg_value,
-                    "inference_timesteps": timesteps,
-                }
-                if prompt_cache is not None:
-                    gen_kwargs["prompt_cache"] = prompt_cache
-                else:
-                    if reference_wav is not None:
-                        gen_kwargs["reference_wav_path"] = str(reference_wav)
-                    if prompt_wav is not None:
-                        gen_kwargs["prompt_wav_path"] = str(prompt_wav)
-                        gen_kwargs["prompt_text"] = prompt_text
+            gen_kwargs: dict[str, Any] = {
+                "cfg_value": cfg_value,
+                "inference_timesteps": timesteps,
+            }
+            if prompt_cache is not None:
+                gen_kwargs["prompt_cache"] = prompt_cache
+            else:
+                if reference_wav is not None:
+                    gen_kwargs["reference_wav_path"] = str(reference_wav)
+                if prompt_wav is not None:
+                    gen_kwargs["prompt_wav_path"] = str(prompt_wav)
+                    gen_kwargs["prompt_text"] = prompt_text
 
-                gen = self.adapter.generate_block(block_text, cancel_event=cancel_event, **gen_kwargs)
-                try:
-                    for audio_piece in gen:
-                        if cancel_event is not None and cancel_event.is_set():
-                            log.info("Streaming synthesis cancelled during audio chunk iteration.")
-                            return
+            gen = self.adapter.generate_block(block_text, cancel_event=cancel_event, **gen_kwargs)
+            try:
+                for audio_piece in gen:
+                    if cancel_event is not None and cancel_event.is_set():
+                        log.info("Streaming synthesis cancelled during audio chunk iteration.")
+                        return
 
-                        now = time.perf_counter()
-                        chunk_count += 1
-                        if first_chunk_time is None:
-                            first_chunk_time = now
-                            ttfc = first_chunk_time - start_time
-                            log.info(
-                                "First streaming audio chunk generated in %.2fs (Time to first sound)",
-                                ttfc,
-                            )
-                        else:
-                            interval = now - last_time
-                            intervals.append(interval)
-                        last_time = now
+                    now = time.perf_counter()
+                    chunk_count += 1
+                    if first_chunk_time is None:
+                        first_chunk_time = now
+                        ttfc = first_chunk_time - start_time
+                        log.info(
+                            "First streaming audio chunk generated in %.2fs (Time to first sound)",
+                            ttfc,
+                        )
+                    else:
+                        interval = now - last_time
+                        intervals.append(interval)
+                    last_time = now
 
-                        out_audio = joiner.feed_chunk(audio_piece)
-                        if len(out_audio) > 0:
-                            yield audio_to_pcm_bytes(out_audio)
-                finally:
-                    gen.close()
+                    out_audio = joiner.feed_chunk(audio_piece)
+                    if len(out_audio) > 0:
+                        yield audio_to_pcm_bytes(out_audio)
+            finally:
+                gen.close()
 
-                # Finalize block (tail trimming, micro-fade, pause insertion)
-                fin_audio = joiner.finalize_block(chunk.boundary_type)
-                if len(fin_audio) > 0:
-                    yield audio_to_pcm_bytes(fin_audio)
-
-        finally:
-            if self._device == "mps" and hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache"):
-                torch.mps.empty_cache()
-            elif self._device.startswith("cuda") and torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            # Finalize block (tail trimming, micro-fade, pause insertion)
+            fin_audio = joiner.finalize_block(chunk.boundary_type)
+            if len(fin_audio) > 0:
+                yield audio_to_pcm_bytes(fin_audio)
 
     def save_audio(self, wav: np.ndarray, output_path: str | Path) -> Path:
         """Save a generated audio array as a WAV file."""

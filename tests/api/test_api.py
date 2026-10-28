@@ -267,3 +267,30 @@ def test_voice_clone_oversized_file_returns_413(api_client: TestClient, monkeypa
     resp = api_client.post("/v1/voice/clone", files=files, data=data)
     assert resp.status_code == 413
     assert "exceeds maximum allowed size" in resp.json()["detail"]
+
+
+def test_tts_speech_streaming_client_disconnect_releases_lock(api_client: TestClient):
+    """Verify stream terminates and releases lock when consumer reads partially."""
+    payload = {
+        "model": "voice-engine",
+        "input": "Testing streaming disconnect with long sentence. Another sentence here.",
+        "language": "en",
+        "stream": True,
+    }
+    with api_client.stream("POST", "/v1/audio/speech", json=payload) as response:
+        assert response.status_code == 200
+        for chunk in response.iter_bytes():
+            assert len(chunk) > 0
+            break
+
+    # Next request must succeed immediately without lock deadlock
+    resp2 = api_client.post(
+        "/v1/audio/speech",
+        json={
+            "model": "voice-engine",
+            "input": "Next request after disconnect",
+            "language": "en",
+            "stream": False,
+        },
+    )
+    assert resp2.status_code == 200

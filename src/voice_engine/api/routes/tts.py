@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
-from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
@@ -17,6 +16,7 @@ from voice_engine.api.schemas import (
     BatchTTSResponse,
     TTSRequest,
 )
+from voice_engine.api.stream import stream_audio_chunks
 from voice_engine.core.audio import audio_to_wav_bytes
 from voice_engine.core.engine import VoiceEngine
 from voice_engine.core.exceptions import InferenceTimeoutError, VoiceEngineError
@@ -43,51 +43,10 @@ def get_inference_lock(request: Request) -> asyncio.Lock:
     return lock
 
 
-async def _stream_pcm_generator(
-    engine: VoiceEngine,
-    req: TTSRequest,
-    lock: asyncio.Lock,
-    deadline: float,
-) -> AsyncIterator[bytes]:
-    """Yield raw PCM audio chunks in real-time via an async queue."""
-    loop = asyncio.get_running_loop()
-    queue: asyncio.Queue[bytes | None | Exception] = asyncio.Queue(maxsize=16)
-
-    def _worker() -> None:
-        try:
-            for chunk in engine.synthesize_streaming(
-                text=req.input,
-                language=req.language,
-                voice_description=req.voice if req.voice != "alloy" else None,
-                cfg_value=req.cfg_value,
-                timesteps=req.timesteps,
-                seed=req.seed,
-            ):
-                asyncio.run_coroutine_threadsafe(queue.put(chunk), loop).result()
-        except Exception as err:
-            asyncio.run_coroutine_threadsafe(queue.put(err), loop).result()
-        finally:
-            asyncio.run_coroutine_threadsafe(queue.put(None), loop).result()
-
-    async with lock:
-        worker_future = loop.run_in_executor(None, _worker)
-        try:
-            while True:
-                item = await asyncio.wait_for(queue.get(), timeout=deadline)
-                if item is None:
-                    break
-                if isinstance(item, Exception):
-                    raise item
-                yield item
-            await worker_future
-        except TimeoutError as err:
-            log.error("Streaming synthesis timed out after %fs", deadline)
-            raise InferenceTimeoutError(f"Streaming inference timed out after {deadline}s") from err
-
-
 @router.post("/v1/audio/speech")
 async def create_speech(
     req: TTSRequest,
+    request: Request,
     engine: VoiceEngine = Depends(get_engine),
     lock: asyncio.Lock = Depends(get_inference_lock),
 ) -> Response:
@@ -100,7 +59,20 @@ async def create_speech(
 
     if req.stream:
         return StreamingResponse(
-            _stream_pcm_generator(engine=engine, req=req, lock=lock, deadline=deadline),
+            stream_audio_chunks(
+                generator_fn=lambda cancel_event: engine.synthesize_streaming(
+                    text=req.input,
+                    language=req.language,
+                    voice_description=req.voice if req.voice != "alloy" else None,
+                    cfg_value=req.cfg_value,
+                    timesteps=req.timesteps,
+                    seed=req.seed,
+                    cancel_event=cancel_event,
+                ),
+                lock=lock,
+                deadline=deadline,
+                request=request,
+            ),
             media_type="audio/pcm",
             headers={
                 "Content-Type": "audio/pcm",

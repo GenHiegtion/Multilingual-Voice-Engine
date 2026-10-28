@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from functools import lru_cache
 from pathlib import Path
 from typing import ClassVar
 
@@ -80,10 +81,6 @@ class Settings(BaseSettings):
         default="models/voxcpm",
         description="Local directory under models/ or HuggingFace repo ID (e.g. openbmb/VoxCPM2)",
     )
-    models_dir: Path = Field(
-        default=Path("models"),
-        description="Local directory for storing downloaded model checkpoints",
-    )
     auto_download: bool = Field(
         default=True,
         description="Whether to automatically download model weights if not found locally",
@@ -92,24 +89,13 @@ class Settings(BaseSettings):
         default="auto",
         description="Compute device: 'auto', 'mps', 'cuda', or 'cpu'",
     )
-    optimize: str = Field(
-        default="auto",
-        description=(
-            "Reserved for future manual override. Currently "
-            "resolve_optimize() dynamically computes this from device."
-        ),
-    )
     load_denoiser: bool = Field(
         default=False,
         description="Whether to load denoiser model for audio enhancement",
     )
-    default_cfg_value: float = Field(
-        default=2.0,
-        description="Default Classifier-Free Guidance (CFG) scale",
-    )
-    default_timesteps: int = Field(
-        default=10,
-        description="Default diffusion inference steps",
+    record_sessions: bool = Field(
+        default=True,
+        description="Whether to record input parameters and generated audio sessions to disk",
     )
     max_audio_seconds: int = Field(
         default=300,
@@ -147,6 +133,7 @@ class Settings(BaseSettings):
     languages: ClassVar[dict[str, str]] = SUPPORTED_LANGUAGES
 
 
+@lru_cache
 def get_settings() -> Settings:
-    """Return a fresh Settings instance."""
+    """Return cached Settings instance loaded from environment variables or .env."""
     return Settings()

@@ -309,18 +309,35 @@ class StreamingChunker:
 
         return chunks
 
+    @staticmethod
+    def _compute_protected_spans(text: str) -> list[tuple[int, int]]:
+        """Pre-compute sorted, non-overlapping spans of brackets [...] and protected numbers."""
+        spans: list[tuple[int, int]] = []
+        for m in re.finditer(r"\[[^\]]*\]", text):
+            spans.append((m.start(), m.end()))
+        for m in NUMBER_PROTECT_RE.finditer(text):
+            spans.append((m.start(), m.end()))
+        if not spans:
+            return []
+        spans.sort(key=lambda s: s[0])
+        merged: list[tuple[int, int]] = [spans[0]]
+        for s, e in spans[1:]:
+            last_s, last_e = merged[-1]
+            if s <= last_e:
+                merged[-1] = (last_s, max(last_e, e))
+            else:
+                merged.append((s, e))
+        return merged
+
+    @staticmethod
+    def _is_in_spans(idx: int, spans: list[tuple[int, int]]) -> bool:
+        """Check if index falls within any pre-computed protected span."""
+        return any(s <= idx < e for s, e in spans)
+
     def _is_inside_protected_range(self, idx: int, text: str) -> bool:
         """Check if index falls within brackets [...] or mid-sentence numbers."""
-        # Check brackets [...]
-        last_open_bracket = text.rfind("[", 0, idx)
-        last_close_bracket = text.rfind("]", 0, idx)
-        if last_open_bracket != -1 and last_open_bracket > last_close_bracket:
-            next_close = text.find("]", idx)
-            if next_close != -1:
-                return True
-
-        # Check protected numbers: e.g. 3,5 or 1.000.000 or 10:30
-        return any(match.start() <= idx < match.end() for match in NUMBER_PROTECT_RE.finditer(text))
+        spans = self._compute_protected_spans(text)
+        return self._is_in_spans(idx, spans)
 
     def _find_sentence_boundary(self, text: str, is_flush: bool) -> tuple[int | None, str, int]:
         """Find the earliest valid sentence boundary in text.
@@ -331,8 +348,16 @@ class StreamingChunker:
         if n == 0:
             return None, "sentence", 0
 
+        protected_spans = self._compute_protected_spans(text)
+
         i = 0
         while i < n:
+            # Skip protected ranges fast
+            span_match = next((e for s, e in protected_spans if s <= i < e), None)
+            if span_match is not None:
+                i = span_match
+                continue
+
             # 1. Paragraph boundary: \n\n
             if text[i : i + 2] == "\n\n":
                 skip = 2
@@ -341,11 +366,6 @@ class StreamingChunker:
                 return i, "paragraph", skip
 
             ch = text[i]
-
-            # Skip protected ranges
-            if self._is_inside_protected_range(i, text):
-                i += 1
-                continue
 
             # 2. Immediate punctuation (Chinese 。, Hindi । ॥, Arabic ؟)
             if ch in self.rules.immediate:
@@ -462,17 +482,11 @@ class StreamingChunker:
             and self._last_emitted_chunk is not None
             and self._last_emitted_chunk.style == merged[0][2]
         ):
-            # Re-emit the last chunk with the orphan text appended.
-            orphan_text, _, _ = merged[0]
-            prev = self._last_emitted_chunk
-            combined_text = f"{prev.text} {orphan_text}".strip()
-            corrected = Chunk(text=combined_text, style=prev.style, boundary_type="end")
-            # We cannot retract the already-yielded chunk, so we yield a replacement
-            # containing only the delta suffix; callers that consume the stream will
-            # receive an extra tiny chunk — but for split_text() (non-streaming) this
-            # corrects the output by merging inline.
+            # Emit only the remaining orphan sentence with boundary "end"
+            # Never re-emit prev.text which was already streamed to the listener
+            orphan_text, _, orphan_style = merged[0]
+            corrected = Chunk(text=orphan_text, style=orphan_style, boundary_type="end")
             chunks.append(corrected)
-            # Mark previous chunk as superseded
             self._last_emitted_chunk = corrected
             self._accumulated_sentences = []
             return chunks
@@ -585,10 +599,11 @@ class StreamingChunker:
             split_idx = -1
             best_diff = float("inf")
             target_cut_sec = (self.block_target_sec[0] + self.block_target_sec[1]) / 2.0
+            spans = self._compute_protected_spans(rem)
 
             for m in re.finditer(f"[{re.escape(self.rules.soft)}]", rem):
                 idx = m.end()
-                if self._is_inside_protected_range(idx, rem):
+                if self._is_in_spans(idx, spans):
                     continue
                 sec = estimate_sec(rem[:idx])
                 if sec <= max_sec:
@@ -600,7 +615,7 @@ class StreamingChunker:
             if split_idx == -1:
                 for m in re.finditer(r"\s+", rem):
                     idx = m.start()
-                    if self._is_inside_protected_range(idx, rem):
+                    if self._is_in_spans(idx, spans):
                         continue
                     sec = estimate_sec(rem[:idx])
                     if sec <= max_sec:
@@ -631,4 +646,5 @@ class StreamingChunker:
 def split_text(text: str, **kwargs) -> list[Chunk]:
     """Convenience utility to split a complete text into synthesizable chunks."""
     chunker = StreamingChunker(**kwargs)
-    return chunker.feed(text) + chunker.flush()
+    chunker._buffer = text
+    return chunker.flush()

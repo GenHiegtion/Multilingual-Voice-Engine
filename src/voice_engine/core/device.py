@@ -23,11 +23,11 @@ def _warn_if_unavailable(device: str) -> None:
 
 
 def resolve_device(device: str = "auto") -> str:
-    """Resolve compute device with priority: MPS -> CUDA -> CPU.
+    """Resolve compute device with priority: CUDA -> MPS -> CPU.
 
     When device is 'auto':
-      1. torch.backends.mps.is_available() -> 'mps'
-      2. torch.cuda.is_available()         -> 'cuda'
+      1. torch.cuda.is_available()         -> 'cuda'
+      2. torch.backends.mps.is_available() -> 'mps'
       3. fallback                          -> 'cpu'
     When explicitly specified: log warning if unavailable, return specified device.
     """
@@ -35,10 +35,10 @@ def resolve_device(device: str = "auto") -> str:
         _warn_if_unavailable(device)
         return device
 
-    if torch.backends.mps.is_available():
-        return "mps"
     if torch.cuda.is_available():
         return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
     return "cpu"
 
 
