@@ -34,6 +34,30 @@ Voice-Engine officially supports 8 major world languages plus `auto` for automat
 
 ---
 
+## 📋 Streaming Speech & Tag-Aware Chunking Contract
+
+Voice-Engine includes a 2-stage chunking and audio stitching pipeline (`StreamingChunker` & `AudioJoiner`) designed for low-latency, natural-cadence speech synthesis:
+
+### Input Contract
+- **Style Instructions `(style)`**:
+  - ASCII parentheses `( )` at the **beginning of a sentence or block** represent delivery style instructions (e.g. `(cheerful)`, `(whispering)`).
+  - The chunker emits a warning if non-ASCII characters appear inside style tags.
+  - Parentheses in the middle of a sentence are preserved as standard text. Full-width CJK parentheses `（ ）` are always treated as standard text.
+- **Auditory Tags `[tag]`**:
+  - Tags in square brackets `[ ... ]` (such as `[laughter]`, `[sigh]`, `[gasp]`, `[pant]`, `[groan]`, `[snicker]`, `[cough]`, `[yawn]`, `[giggle]`, `[clear-throat]`, `[screaming]`, `[whispering]`, `[crying]`) represent non-speech vocalizations.
+  - Recommended tags are normalized (`[Laughter]` ➔ `[laughter]`). Non-standard tags are stripped and logged (configurable). Max 2 tags per sentence.
+- **Language Parameter `lang`**:
+  - Default: `"auto"` (unifies lookahead and segmentation rules across all supported scripts).
+  - Explicit: `en`, `ar`, `es`, `fr`, `hi`, `pt`, `vi`, `zh`.
+
+### Output Contract
+- **Format**: Raw PCM 16-bit signed, Little-Endian, Mono (`audio/pcm`).
+- **Sample Rate**: Dynamically read from the model (`model.tts_model.sample_rate`, default 48,000 Hz). Stateful on-the-fly resampling supported via `output_sample_rate`.
+- **Latency & Chunking Profile**:
+  - **Early First Chunk**: First sentence chunk is committed early at cumulative duration ≥ **1.2s** to guarantee Time-to-First-Sound (TTFS) < 1.5s on warm workers.
+  - **Subsequent Blocks**: Grouped into **10–16s** blocks for optimal voice cadence and diffusion continuity.
+  - **Acoustic Padding & Smoothing**: 20–30ms silence boundary padding, 200ms tail buffer, 5–10ms micro-fade transitions, and configurable pauses (soft: 100ms, sentence: 200ms, paragraph: 350ms, end: 0ms).
+
 ## 📂 Project Architecture
 
 ```

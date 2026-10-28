@@ -228,3 +228,71 @@ def test_voice_engine_warmup(test_engine: VoiceEngine):
     test_engine.warmup()
     assert hasattr(test_engine, "last_metrics")
     assert "total_time_seconds" in test_engine.last_metrics
+
+
+def test_clone_mode_controllable_vs_hifi(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
+    """Verify CONTROLLABLE prefixes (style) while HIFI omits style but retains tags."""
+    called_texts: list[str] = []
+
+    def mock_generate_block(text: str, **kwargs):
+        called_texts.append(text)
+        yield np.zeros(2400, dtype=np.float32)
+
+    monkeypatch.setattr(test_engine.adapter, "generate_block", mock_generate_block)
+
+    # 1. Controllable mode
+    test_engine.synthesize(
+        text="(cheerful) Xin chào bạn [laughter]!",
+        clone_mode="controllable",
+        language="vi",
+    )
+    assert any("(cheerful)" in t and "[laughter]" in t for t in called_texts)
+
+    called_texts.clear()
+
+    # 2. Hifi mode
+    test_engine.synthesize(
+        text="(cheerful) Xin chào bạn [laughter]!",
+        clone_mode="hifi",
+        language="vi",
+    )
+    assert any("[laughter]" in t and "(cheerful)" not in t for t in called_texts)
+
+
+def test_generator_exit_stops_subsequent_blocks(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
+    """Closing the stream during block 1 ensures block 2 is never generated."""
+    called_blocks: list[str] = []
+
+    def mock_generate_block(text: str, **kwargs):
+        called_blocks.append(text)
+        for _ in range(5):
+            yield 0.5 * np.sin(2 * np.pi * 440 * np.linspace(0, 0.1, 4800, dtype=np.float32))
+
+    monkeypatch.setattr(test_engine.adapter, "generate_block", mock_generate_block)
+
+    text = "Câu thứ nhất rất dài và hoàn chỉnh. Câu thứ hai tiếp nối ngay sau đó."
+    stream = test_engine.synthesize_streaming(text=text, language="vi")
+
+    # Read 1 chunk then close
+    chunk = next(stream)
+    assert len(chunk) > 0
+    stream.close()
+
+    assert len(called_blocks) == 1, "Block 2 should never be requested after generator.close()"
+
+
+def test_cancel_event_streaming(test_engine: VoiceEngine):
+    """Setting cancel_event stops streaming synthesis cleanly."""
+    import threading
+
+    cancel_event = threading.Event()
+    cancel_event.set()
+
+    chunks = list(
+        test_engine.synthesize_streaming(
+            text="Hôm nay trời rất đẹp. Tôi đi dạo quanh hồ.",
+            language="vi",
+            cancel_event=cancel_event,
+        )
+    )
+    assert len(chunks) == 0
