@@ -33,13 +33,16 @@ class MockVoxCPM:
         sine = 0.5 * np.sin(2 * np.pi * 440 * t)
         return sine
 
+    def generate_streaming(self, *args: Any, **kwargs: Any) -> Generator[np.ndarray, None, None]:
+        return self._generate(*args, streaming=True, **kwargs)
+
     def _generate(
         self, *args: Any, streaming: bool = False, **kwargs: Any
     ) -> Generator[np.ndarray, None, None]:
         if streaming:
             # Yield 3 chunks of 4800 samples each
             for _ in range(3):
-                chunk = np.zeros(4800, dtype=np.float32)
+                chunk = 0.5 * np.sin(2 * np.pi * 440 * np.linspace(0, 0.1, 4800, dtype=np.float32))
                 yield chunk
         else:
             yield self.generate(*args, **kwargs)

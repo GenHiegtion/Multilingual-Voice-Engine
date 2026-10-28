@@ -5,6 +5,12 @@ from voice_engine.core.audio import (
     audio_to_wav_bytes,
     save_audio,
 )
+from voice_engine.core.audio_joiner import (
+    AudioJoinerStream,
+    apply_micro_fade,
+    join_blocks,
+    trim_silence,
+)
 from voice_engine.core.config import (
     SUPPORTED_LANGUAGES,
     Settings,
@@ -28,6 +34,14 @@ from voice_engine.core.exceptions import (
     VoiceEngineError,
 )
 from voice_engine.core.logging import setup_logging
+from voice_engine.core.text import (
+    Chunk,
+    LangRules,
+    StreamingChunker,
+    estimate_sec,
+    split_text,
+)
+from voice_engine.core.voxcpm_adapter import PromptCacheLRU, VoxCPMAdapter
 
 __all__ = [
     "VoiceEngine",
@@ -50,4 +64,15 @@ __all__ = [
     "InferenceTimeoutError",
     "MPSRuntimeError",
     "ModelNotFoundError",
+    "PromptCacheLRU",
+    "VoxCPMAdapter",
+    "Chunk",
+    "LangRules",
+    "StreamingChunker",
+    "estimate_sec",
+    "split_text",
+    "AudioJoinerStream",
+    "join_blocks",
+    "trim_silence",
+    "apply_micro_fade",
 ]
