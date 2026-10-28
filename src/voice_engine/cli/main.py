@@ -156,6 +156,12 @@ def batch(
     lang: Annotated[
         str, typer.Option("--lang", "-l", help="Language code ('auto' or specific code)")
     ] = "auto",
+    cfg_value: Annotated[float, typer.Option("--cfg", help="Classifier-Free Guidance strength")] = 2.0,
+    timesteps: Annotated[int, typer.Option("--timesteps", help="Diffusion timesteps")] = 10,
+    seed: Annotated[
+        int | None, typer.Option("--seed", help="Random seed for deterministic generation")
+    ] = None,
+    speed: Annotated[float, typer.Option("--speed", "-s", help="Speech rate speed modifier")] = 1.0,
 ) -> None:
     """Batch synthesize multiple texts from an input file."""
     if not input_file.exists():
@@ -179,6 +185,10 @@ def batch(
             language=lang,
             voice_description=control,
             reference_wav=ref,
+            cfg_value=cfg_value,
+            timesteps=timesteps,
+            seed=seed,
+            speed=speed,
         )
         engine.save_audio(audio, out_file)
 

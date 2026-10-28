@@ -66,6 +66,9 @@ def run_server(
     )
 
     if reload:
+        import os
+
+        os.environ["UI_ENABLED"] = "true" if with_ui else "false"
         # In reload mode, uvicorn requires module path string
         uvicorn.run(
             "voice_engine.api.app:app",
