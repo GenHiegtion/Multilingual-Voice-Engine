@@ -12,17 +12,21 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
+from voice_engine.core.config import get_settings
+
 log = logging.getLogger("voice_engine.core.recorder")
 
 VALID_FEATURES = {"tts", "voice_design", "voice_clone", "ultimate_clone"}
 
 
 def get_records_base_dirs() -> tuple[Path, Path]:
-    """Retrieve base inputs/ and outputs/ directories from project root."""
-    # File is located at src/voice_engine/core/recorder.py
+    """Retrieve base inputs/ and outputs/ directories from project root or settings."""
+    cfg = get_settings()
     project_root = Path(__file__).resolve().parent.parent.parent.parent
     inputs_dir = project_root / "inputs"
-    outputs_dir = project_root / "outputs"
+    outputs_dir = Path(cfg.output_dir) if cfg.output_dir else project_root / "outputs"
+    if not outputs_dir.is_absolute():
+        outputs_dir = project_root / outputs_dir
     return inputs_dir, outputs_dir
 
 
@@ -73,7 +77,7 @@ def save_generation_session(
     audio_data: np.ndarray,
     sample_rate: int = 48000,
     metrics: dict[str, Any] | None = None,
-) -> tuple[Path, Path]:
+) -> tuple[Path | None, Path | None]:
     """Save generated audio to outputs/<feature>/ and input metadata to inputs/<feature>/.
 
     Args:
@@ -84,8 +88,13 @@ def save_generation_session(
         metrics: Optional runtime metrics (total_time_seconds, time_to_first_chunk_seconds, etc.).
 
     Returns:
-        tuple[Path, Path]: (audio_output_path, input_metadata_path)
+        tuple[Path | None, Path | None]: (audio_output_path, input_metadata_path) or (None, None) if disabled.
     """
+    cfg = get_settings()
+    if not getattr(cfg, "record_sessions", True):
+        log.debug("[%s] Session recording disabled by config (RECORD_SESSIONS=false).", feature)
+        return None, None
+
     feature_inputs_dir, feature_outputs_dir = ensure_feature_dirs(feature)
     session_id = make_session_id()
 

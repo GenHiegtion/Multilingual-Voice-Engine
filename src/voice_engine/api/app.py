@@ -31,7 +31,7 @@ log = logging.getLogger("voice_engine.api")
 def create_app(
     engine: VoiceEngine | None = None,
     config: Settings | None = None,
-    with_ui: bool = False,
+    with_ui: bool | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application instance.
 
@@ -39,10 +39,12 @@ def create_app(
         engine: Optional pre-configured VoiceEngine engine instance.
         config: Optional application settings override.
         with_ui: If True, mounts interactive Gradio Web UI on '/' sharing the same engine.
+                 If None, uses config.ui_enabled.
     """
     setup_logging()
     cfg = config or get_settings()
-    shared_engine = engine or (VoiceEngine.from_config(cfg) if with_ui else None)
+    enable_ui = cfg.ui_enabled if with_ui is None else with_ui
+    shared_engine = engine or (VoiceEngine.from_config(cfg) if enable_ui else None)
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
@@ -67,8 +69,6 @@ def create_app(
         version=__version__,
         lifespan=lifespan,
     )
-
-    app.state.inference_lock = asyncio.Lock()
 
     # HTTP Request Timing Middleware
     @app.middleware("http")
@@ -138,7 +138,7 @@ def create_app(
     app.include_router(voice.router)
 
     # Mount Gradio Web UI at root '/' if requested
-    if with_ui:
+    if enable_ui:
         import gradio as gr
 
         from voice_engine.ui.app import create_ui

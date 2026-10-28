@@ -68,3 +68,28 @@ def test_save_generation_session(tmp_path: Path, monkeypatch):
     assert meta["feature"] == "tts"
     assert meta["inputs"]["text"] == "Hello test"
     assert meta["metrics"]["total_time_seconds"] == 0.42
+
+
+def test_save_generation_session_disabled_when_record_sessions_false(tmp_path: Path, monkeypatch):
+    """Verify save_generation_session does NOT create files when record_sessions is False."""
+    from voice_engine.core.config import Settings
+
+    fake_in = tmp_path / "in"
+    fake_out = tmp_path / "out"
+    monkeypatch.setattr("voice_engine.core.recorder.get_records_base_dirs", lambda: (fake_in, fake_out))
+    monkeypatch.setattr(
+        "voice_engine.core.recorder.get_settings",
+        lambda: Settings(record_sessions=False),
+    )
+
+    audio = np.zeros(4800, dtype=np.float32)
+    audio_path, json_path = save_generation_session(
+        feature="tts",
+        input_params={"text": "No record"},
+        audio_data=audio,
+    )
+
+    assert audio_path is None
+    assert json_path is None
+    assert not fake_out.exists()
+    assert not fake_in.exists()

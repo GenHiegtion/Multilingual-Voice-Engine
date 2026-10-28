@@ -65,6 +65,7 @@ def test_settings(tmp_path: Any) -> Settings:
         max_audio_seconds=30,
         request_timeout=5.0,
         output_dir=tmp_path / "outputs",
+        ui_enabled=False,
     )
 
 
