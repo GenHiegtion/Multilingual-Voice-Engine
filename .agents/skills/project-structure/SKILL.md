@@ -1,4 +1,9 @@
-# Python Project Structure Standard
+---
+name: project-structure
+description: Directory and code organization standard for ANY Python project (chatbot, STT/TTS, data script, service, internal tool, etc. — not tied to a specific domain). Use when scaffolding a new Python project, or when adding a new module/feature/file to an existing Python project, so the structure stays consistent regardless of which model is doing the generation.
+---
+
+# Project Structure Standard
 
 Goal: regardless of which model is generating code (Gemini, Claude, ...), the project always ends up with a clear, maintainable, extensible structure — instead of depending on the model to "invent" a structure every time.
 
