@@ -1,0 +1,56 @@
+name: Deploy Runpod Image
+
+on:
+  push:
+    branches:
+      - deploy/runpod-serverless
+
+concurrency:
+  group: deploy-runpod
+  cancel-in-progress: true
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Free Disk Space on GitHub Runner
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and Push Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.runpod
+          platforms: linux/amd64
+          push: true
+          secrets: |
+            hf_token=${{ secrets.HF_TOKEN }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/voice-cloning-worker:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/voice-cloning-worker:${{ github.sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/voice-cloning-worker:build-${{ github.run_number }}
+          cache-from: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/voice-cloning-worker:buildcache
+          cache-to: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/voice-cloning-worker:buildcache,mode=max
+

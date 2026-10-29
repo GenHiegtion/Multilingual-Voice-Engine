@@ -20,6 +20,7 @@ dependencies = [
     "librosa>=0.10.0",
     "soxr>=0.3.7",
     "huggingface-hub>=0.20.0",
+    "runpod>=1.7.0",
 ]
 
 [project.optional-dependencies]
@@ -57,3 +58,7 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 ignore = ["B008"]  # Allow FastAPI Depends, File, Form defaults
+
+[tool.uv]
+required-version = "==0.12.1"
+

@@ -1,0 +1,33 @@
+# Version control & OS metadata
+.git/
+.gitignore
+.DS_Store
+*.swp
+*.swo
+
+# Virtual environment & caches
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.ruff_cache/
+
+# Local tests & documentation review
+tests/
+REVIEW.md
+api.log
+*.log
+
+# Local media storage
+inputs/
+outputs/
+models/
+
+# Keep explicitly:
+# README.md (referenced by pyproject.toml)
+# pyproject.toml
+# uv.lock
+# src/
+
