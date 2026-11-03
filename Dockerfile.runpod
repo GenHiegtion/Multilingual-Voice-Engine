@@ -7,7 +7,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # 1. Install system runtime packages
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ffmpeg libsndfile1 git ca-certificates \
+      ffmpeg libsndfile1 git ca-certificates gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # 2. Install uv pinned strictly to 0.12.1 (matching uv.lock) and sync base dependencies

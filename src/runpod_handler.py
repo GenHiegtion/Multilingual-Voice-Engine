@@ -502,23 +502,35 @@ def handler(job: dict[str, Any]) -> Iterator[dict[str, Any]]:
 engine: VoiceEngine | None = None
 
 
+def init_engine() -> VoiceEngine:
+    """Eagerly initialize and warm up VoiceEngine singleton, failing fast on error."""
+    global engine
+    logger.info("Initializing VoiceEngine singleton for Runpod Serverless...")
+    try:
+        eng = VoiceEngine.from_config()
+        eng.load_model()
+        logger.info("Running engine warmup...")
+        eng.warmup()
+    except Exception:
+        logger.exception("Engine init/warmup failed, exiting so Runpod marks worker unhealthy")
+        sys.exit(1)
+
+    logger.info("Engine ready")
+    engine = eng
+    return engine
+
+
 def get_engine() -> VoiceEngine:
     """Retrieve or lazily initialize the singleton VoiceEngine."""
     global engine
     if engine is None:
-        logger.info("Initializing VoiceEngine singleton for Runpod Serverless...")
-        engine = VoiceEngine.from_config()
-        try:
-            logger.info("Running engine warmup...")
-            engine.warmup()
-        except Exception as exc:
-            logger.warning("Warmup failed (continuing normally): %s", exc)
+        engine = init_engine()
     return engine
 
 
 if __name__ == "__main__":
+    init_engine()
     logger.info("Starting Runpod Serverless worker loop...")
-    get_engine()  # Eagerly initialize and warm up model on container startup
     runpod.serverless.start(
         {
             "handler": handler,
