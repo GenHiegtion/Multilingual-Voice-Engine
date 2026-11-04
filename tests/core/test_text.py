@@ -60,7 +60,10 @@ def test_tag_normalization_and_filtering() -> None:
     assert normalize_tags("Haha [laugh]") == "Haha"
 
     # Legacy tags (not in the official table) are kept as-is
-    assert normalize_tags("A [whispering] B [laughter]") == "A [whispering] B [laughter]"
+    assert normalize_tags("A [whispering] B [cough]") == "A [whispering] B [cough]"
+
+    # [laughter] is not an official tag and not kept as legacy, so it is stripped (not remapped)
+    assert normalize_tags("Haha [laughter]") == "Haha"
 
     # Unknown tag removal
     raw_unknown = "Hello [unknown_sound_xyz] friend"

@@ -45,7 +45,7 @@ Voice-Engine includes a 2-stage chunking and audio stitching pipeline (`Streamin
   - Parentheses in the middle of a sentence are preserved as standard text. Full-width CJK parentheses `（ ）` are always treated as standard text.
 - **Auditory Tags `[tag]`**:
   - Tags in square brackets `[ ... ]` represent non-speech vocalizations. Use the official VoxCPM2 tag names exactly as documented in the [VoxCPM cookbook](https://voxcpm.readthedocs.io/en/latest/cookbook.html): `[laughing]`, `[sigh]`, `[Uhm]`, `[Shh]`, `[Question-ah]`, `[Question-ei]`, `[Question-en]`, `[Question-oh]`, `[Surprise-wa]`, `[Surprise-yo]`, `[Dissatisfaction-hnn]`.
-  - Legacy tags kept from earlier versions (not in the official table, effect unverified): `[laughter]`, `[gasp]`, `[pant]`, `[groan]`, `[snicker]`, `[cough]`, `[yawn]`, `[giggle]`, `[clear-throat]`, `[screaming]`, `[whispering]`, `[crying]`.
+  - Legacy tags kept from earlier versions (not in the official table, effect unverified): `[gasp]`, `[pant]`, `[groan]`, `[snicker]`, `[cough]`, `[yawn]`, `[giggle]`, `[clear-throat]`, `[screaming]`, `[whispering]`, `[crying]`.
   - Tag names are not remapped (`[laugh]` is *not* converted to `[laughing]`); only letter case is canonicalized (`[Laughing]` ➔ `[laughing]`, `[uhm]` ➔ `[Uhm]`). Unknown tags are stripped and logged (configurable). Max 2 tags per sentence.
 - **Language Parameter `lang`**:
   - Default: `"auto"` (unifies lookahead and segmentation rules across all supported scripts).
