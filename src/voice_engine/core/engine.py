@@ -7,6 +7,7 @@ import logging
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -26,13 +27,27 @@ from voice_engine.core.audio_joiner import AudioJoinerStream, join_blocks
 from voice_engine.core.config import Settings, get_settings, resolve_model_path, validate_language
 from voice_engine.core.device import resolve_device, resolve_optimize, safe_inference
 from voice_engine.core.exceptions import AudioTooLongError
-from voice_engine.core.text import estimate_sec, split_text
-from voice_engine.core.voxcpm_adapter import VoxCPMAdapter
+from voice_engine.core.text import Chunk, estimate_sec, is_cjk, split_text
+from voice_engine.core.voxcpm_adapter import VoxCPMAdapter, build_chained_cache
 
 if TYPE_CHECKING:
     pass
 
 log = logging.getLogger("voice_engine.core.engine")
+
+# Minimum duration of the previous block to be used as continuation context.
+CHAIN_MIN_SECONDS = 1.0
+
+
+@dataclass
+class _BlockTrace:
+    """Record of a finished block used as continuation context for the next one."""
+
+    text: str
+    style: str | None
+    feats: list[Any] = field(default_factory=list)
+    samples: int = 0
+
 
 __all__ = [
     "DEFAULT_SAMPLE_RATE",
@@ -214,6 +229,32 @@ class VoiceEngine:
                 with contextlib.suppress(Exception):
                     torch.mps.manual_seed(seed)
 
+    def _chained_cache(
+        self,
+        base_cache: dict[str, Any] | None,
+        prev: _BlockTrace | None,
+        chunk: Chunk,
+        chain_context: bool | None,
+    ) -> dict[str, Any] | None:
+        """Return the prompt cache for ``chunk``, continuing from ``prev`` when applicable.
+
+        Chaining applies only to Voice Cloning (reference-mode cache) when the style is
+        unchanged and the previous block is long enough; otherwise the base cache is used.
+        """
+        enabled = self.config.clone_chain_context if chain_context is None else chain_context
+        if not enabled or base_cache is None or prev is None:
+            return base_cache
+        if prev.style != chunk.style or prev.samples < self.sample_rate * CHAIN_MIN_SECONDS:
+            return base_cache
+        chained = build_chained_cache(base_cache, prev.text, prev.feats)
+        return chained if chained is not None else base_cache
+
+    @staticmethod
+    def _context_text(chunk: Chunk) -> str:
+        """Block text (without the style prefix) as continuation prompt for the next block."""
+        text = chunk.text
+        return text if not text or is_cjk(text[-1]) else f"{text} "
+
     def synthesize(
         self,
         text: str,
@@ -230,10 +271,10 @@ class VoiceEngine:
         speed: float = 1.0,
         output_sample_rate: int | None = None,
         return_metrics: bool = False,
+        chain_context: bool | None = None,
     ) -> np.ndarray | tuple[np.ndarray, dict[str, Any]]:
         """Synchronously synthesize speech from text using unified sentence chunking."""
         self._ensure_loaded()
-        self._apply_seed(seed)
         norm_lang = self._validate_language(language)
         self._validate_length(text)
 
@@ -277,7 +318,10 @@ class VoiceEngine:
         def _synthesize_all_blocks() -> np.ndarray:
             nonlocal first_chunk_time, last_chunk_time, chunk_count, chunk_duration
 
+            prev_trace: _BlockTrace | None = None
             for chunk in chunks:
+                # Re-seed per block so every block draws the same noise regardless of prior blocks
+                self._apply_seed(seed)
                 if clone_mode == "controllable" and chunk.style:
                     block_text = f"({chunk.style}){chunk.text}"
                 else:
@@ -288,7 +332,9 @@ class VoiceEngine:
                     "inference_timesteps": timesteps,
                 }
                 if prompt_cache is not None:
-                    gen_kwargs["prompt_cache"] = prompt_cache
+                    gen_kwargs["prompt_cache"] = self._chained_cache(
+                        prompt_cache, prev_trace, chunk, chain_context
+                    )
                 else:
                     if reference_wav is not None:
                         gen_kwargs["reference_wav_path"] = str(reference_wav)
@@ -296,8 +342,11 @@ class VoiceEngine:
                         gen_kwargs["prompt_wav_path"] = str(prompt_wav)
                         gen_kwargs["prompt_text"] = prompt_text
 
+                trace = _BlockTrace(text=self._context_text(chunk), style=chunk.style)
                 block_pieces: list[np.ndarray] = []
-                for audio_piece in self.adapter.generate_block(block_text, **gen_kwargs):
+                for audio_piece in self.adapter.generate_block(
+                    block_text, collect_feats=trace.feats, **gen_kwargs
+                ):
                     now = time.perf_counter()
                     chunk_count += 1
                     if first_chunk_time is None:
@@ -310,7 +359,9 @@ class VoiceEngine:
                     if chunk_duration == 0.0 and len(arr) > 0:
                         chunk_duration = len(arr) / max(self.sample_rate, 1)
                     block_pieces.append(arr)
+                    trace.samples += len(arr)
 
+                prev_trace = trace
                 if block_pieces:
                     block_audio = np.concatenate(block_pieces, axis=-1)
                 else:
@@ -389,10 +440,10 @@ class VoiceEngine:
         output_sample_rate: int | None = None,
         cancel_event: threading.Event | None = None,
         chunk_size: int = 4800,
+        chain_context: bool | None = None,
     ) -> Iterator[bytes]:
         """Yield raw PCM audio bytes (int16, mono) with 2-tier tag-aware chunking."""
         self._ensure_loaded()
-        self._apply_seed(seed)
         norm_lang = self._validate_language(language)
 
         chunks = split_text(text, lang=norm_lang, default_style=voice_description)
@@ -434,10 +485,14 @@ class VoiceEngine:
             timesteps,
         )
 
+        prev_trace: _BlockTrace | None = None
         for chunk in chunks:
             if cancel_event is not None and cancel_event.is_set():
                 log.info("Streaming synthesis cancelled before block generation.")
                 break
+
+            # Re-seed per block so every block draws the same noise regardless of prior blocks
+            self._apply_seed(seed)
 
             chunk_est = estimate_sec(chunk.text)
             if accumulated_est_sec + chunk_est > max_sec:
@@ -458,7 +513,9 @@ class VoiceEngine:
                 "inference_timesteps": timesteps,
             }
             if prompt_cache is not None:
-                gen_kwargs["prompt_cache"] = prompt_cache
+                gen_kwargs["prompt_cache"] = self._chained_cache(
+                    prompt_cache, prev_trace, chunk, chain_context
+                )
             else:
                 if reference_wav is not None:
                     gen_kwargs["reference_wav_path"] = str(reference_wav)
@@ -466,7 +523,10 @@ class VoiceEngine:
                     gen_kwargs["prompt_wav_path"] = str(prompt_wav)
                     gen_kwargs["prompt_text"] = prompt_text
 
-            gen = self.adapter.generate_block(block_text, cancel_event=cancel_event, **gen_kwargs)
+            trace = _BlockTrace(text=self._context_text(chunk), style=chunk.style)
+            gen = self.adapter.generate_block(
+                block_text, cancel_event=cancel_event, collect_feats=trace.feats, **gen_kwargs
+            )
             try:
                 for audio_piece in gen:
                     if cancel_event is not None and cancel_event.is_set():
@@ -487,11 +547,14 @@ class VoiceEngine:
                         intervals.append(interval)
                     last_time = now
 
+                    trace.samples += len(audio_piece)
                     out_audio = joiner.feed_chunk(audio_piece)
                     if len(out_audio) > 0:
                         yield audio_to_pcm_bytes(out_audio)
             finally:
                 gen.close()
+
+            prev_trace = trace
 
             # Finalize block (tail trimming, micro-fade, pause insertion)
             fin_audio = joiner.finalize_block(chunk.boundary_type)

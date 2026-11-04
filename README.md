@@ -303,6 +303,7 @@ This script automatically:
 | `DEVICE` | `auto` | Execution device priority: `auto` (CUDA -> MPS -> CPU), `cuda`, `mps`, or `cpu` |
 | `LOAD_DENOISER` | `false` | Enable post-processing denoiser module |
 | `RECORD_SESSIONS` | `true` | Save audio output and metadata to disk (set `false` on production) |
+| `CLONE_CHAIN_CONTEXT` | `true` | Voice Cloning: continue each text block from the previous block\'s audio for consistent voice across sentences |
 | `MAX_AUDIO_SECONDS` | `300` | Maximum audio duration threshold |
 | `OUTPUT_DIR` | `./outputs` | Directory for saving audio records and outputs |
 | `REQUEST_TIMEOUT` | `120.0` | API request timeout threshold in seconds |
