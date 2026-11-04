@@ -97,6 +97,13 @@ class Settings(BaseSettings):
         default=True,
         description="Whether to record input parameters and generated audio sessions to disk",
     )
+    clone_chain_context: bool = Field(
+        default=True,
+        description=(
+            "Voice Cloning: condition each text block on the previous block's audio "
+            "to keep voice character consistent across blocks"
+        ),
+    )
     max_audio_seconds: int = Field(
         default=300,
         description="Maximum allowed duration limit for synthesized audio in seconds",

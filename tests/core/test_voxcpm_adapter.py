@@ -179,3 +179,44 @@ def test_cancel_event_during_chunk_iteration() -> None:
 
     assert len(yielded_chunks) == 2
     assert not adapter.lock.locked()
+
+
+def test_generate_block_collects_latent_patches() -> None:
+    """collect_feats receives the newest (patch, dim) latent of every step."""
+    import torch
+
+    class CacheModel:
+        class tts_model:  # noqa: N801
+            @staticmethod
+            def _generate_with_prompt_cache(**kwargs):
+                seq: list = []
+                for i in range(3):
+                    seq.append(torch.full((1, 1, 2, 4), float(i)))
+                    yield (np.zeros((1, 10), dtype=np.float32), None, list(seq))
+
+    adapter = VoxCPMAdapter(CacheModel())
+    feats: list = []
+    pieces = list(adapter.generate_block("t", prompt_cache={"mode": "reference"}, collect_feats=feats))
+
+    assert len(pieces) == 3
+    assert [f.shape for f in feats] == [(2, 4)] * 3
+    assert [float(f[0, 0]) for f in feats] == [0.0, 1.0, 2.0]
+
+
+def test_build_chained_cache() -> None:
+    """Chained cache keeps the reference and uses only the previous block."""
+    import torch
+
+    from voice_engine.core.voxcpm_adapter import build_chained_cache
+
+    base = {"ref_audio_feat": torch.zeros(2, 2, 4), "mode": "reference"}
+    feats = [torch.ones(2, 4), torch.ones(2, 4)]
+    cache = build_chained_cache(base, "Hello ", feats)
+
+    assert cache is not None
+    assert cache["mode"] == "ref_continuation"
+    assert cache["prompt_text"] == "Hello "
+    assert cache["audio_feat"].shape == (2, 2, 4)
+    assert cache["ref_audio_feat"] is base["ref_audio_feat"]
+    assert build_chained_cache({"mode": "continuation"}, "x", feats) is None
+    assert build_chained_cache(base, "x", []) is None
