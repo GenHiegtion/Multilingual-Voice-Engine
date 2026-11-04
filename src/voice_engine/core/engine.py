@@ -37,6 +37,9 @@ log = logging.getLogger("voice_engine.core.engine")
 
 # Minimum duration of the previous block to be used as continuation context.
 CHAIN_MIN_SECONDS = 1.0
+# A previous block longer than this multiple of its estimated duration is treated as a
+# runaway generation (repetition loop, garbage) and is not used as context.
+CHAIN_MAX_DURATION_RATIO = 1.5
 
 
 @dataclass
@@ -45,6 +48,7 @@ class _BlockTrace:
 
     text: str
     style: str | None
+    expected_sec: float
     feats: list[Any] = field(default_factory=list)
     samples: int = 0
 
@@ -229,31 +233,47 @@ class VoiceEngine:
                 with contextlib.suppress(Exception):
                     torch.mps.manual_seed(seed)
 
-    def _chained_cache(
+    @staticmethod
+    def _styled_text(chunk: Chunk, clone_mode: str) -> str:
+        """Block text with its ``(style)`` instruction prefix, as the model reads it."""
+        if clone_mode == "controllable" and chunk.style:
+            return f"({chunk.style}){chunk.text}"
+        return chunk.text
+
+    def _prepare_block(
         self,
         base_cache: dict[str, Any] | None,
         prev: _BlockTrace | None,
         chunk: Chunk,
+        clone_mode: str,
         chain_context: bool | None,
-    ) -> dict[str, Any] | None:
-        """Return the prompt cache for ``chunk``, continuing from ``prev`` when applicable.
+    ) -> tuple[str, dict[str, Any] | None, _BlockTrace]:
+        """Return ``(text to synthesize, prompt cache, trace to fill)`` for ``chunk``.
 
         Chaining applies only to Voice Cloning (reference-mode cache) when the style is
-        unchanged and the previous block is long enough; otherwise the base cache is used.
-        """
-        enabled = self.config.clone_chain_context if chain_context is None else chain_context
-        if not enabled or base_cache is None or prev is None:
-            return base_cache
-        if prev.style != chunk.style or prev.samples < self.sample_rate * CHAIN_MIN_SECONDS:
-            return base_cache
-        chained = build_chained_cache(base_cache, prev.text, prev.feats)
-        return chained if chained is not None else base_cache
+        unchanged and the previous block looks healthy; otherwise the block is independent.
 
-    @staticmethod
-    def _context_text(chunk: Chunk) -> str:
-        """Block text (without the style prefix) as continuation prompt for the next block."""
-        text = chunk.text
-        return text if not text or is_cjk(text[-1]) else f"{text} "
+        VoxCPM reads ``prompt_text + target_text`` as one string and expects the ``(style)``
+        instruction at the very start. When chained, the instruction therefore moves into
+        the continuation ``prompt_text`` and the target text carries none; leaving it in the
+        target would put it mid-sentence and the model starts speaking it.
+        """
+        styled = self._styled_text(chunk, clone_mode)
+        trace_text = styled if not styled or is_cjk(styled[-1]) else f"{styled} "
+        trace = _BlockTrace(text=trace_text, style=chunk.style, expected_sec=estimate_sec(chunk.text))
+
+        enabled = self.config.clone_chain_context if chain_context is None else chain_context
+        if not enabled or base_cache is None or prev is None or prev.style != chunk.style:
+            return styled, base_cache, trace
+
+        prev_sec = prev.samples / max(self.sample_rate, 1)
+        if prev_sec < CHAIN_MIN_SECONDS or prev_sec > CHAIN_MAX_DURATION_RATIO * prev.expected_sec:
+            return styled, base_cache, trace
+
+        chained = build_chained_cache(base_cache, prev.text, prev.feats)
+        if chained is None:
+            return styled, base_cache, trace
+        return chunk.text, chained, trace
 
     def synthesize(
         self,
@@ -322,19 +342,16 @@ class VoiceEngine:
             for chunk in chunks:
                 # Re-seed per block so every block draws the same noise regardless of prior blocks
                 self._apply_seed(seed)
-                if clone_mode == "controllable" and chunk.style:
-                    block_text = f"({chunk.style}){chunk.text}"
-                else:
-                    block_text = chunk.text
+                block_text, block_cache, trace = self._prepare_block(
+                    prompt_cache, prev_trace, chunk, clone_mode, chain_context
+                )
 
                 gen_kwargs: dict[str, Any] = {
                     "cfg_value": cfg_value,
                     "inference_timesteps": timesteps,
                 }
-                if prompt_cache is not None:
-                    gen_kwargs["prompt_cache"] = self._chained_cache(
-                        prompt_cache, prev_trace, chunk, chain_context
-                    )
+                if block_cache is not None:
+                    gen_kwargs["prompt_cache"] = block_cache
                 else:
                     if reference_wav is not None:
                         gen_kwargs["reference_wav_path"] = str(reference_wav)
@@ -342,7 +359,6 @@ class VoiceEngine:
                         gen_kwargs["prompt_wav_path"] = str(prompt_wav)
                         gen_kwargs["prompt_text"] = prompt_text
 
-                trace = _BlockTrace(text=self._context_text(chunk), style=chunk.style)
                 block_pieces: list[np.ndarray] = []
                 for audio_piece in self.adapter.generate_block(
                     block_text, collect_feats=trace.feats, **gen_kwargs
@@ -503,19 +519,16 @@ class VoiceEngine:
                 break
             accumulated_est_sec += chunk_est
 
-            if clone_mode == "controllable" and chunk.style:
-                block_text = f"({chunk.style}){chunk.text}"
-            else:
-                block_text = chunk.text
+            block_text, block_cache, trace = self._prepare_block(
+                prompt_cache, prev_trace, chunk, clone_mode, chain_context
+            )
 
             gen_kwargs: dict[str, Any] = {
                 "cfg_value": cfg_value,
                 "inference_timesteps": timesteps,
             }
-            if prompt_cache is not None:
-                gen_kwargs["prompt_cache"] = self._chained_cache(
-                    prompt_cache, prev_trace, chunk, chain_context
-                )
+            if block_cache is not None:
+                gen_kwargs["prompt_cache"] = block_cache
             else:
                 if reference_wav is not None:
                     gen_kwargs["reference_wav_path"] = str(reference_wav)
@@ -523,7 +536,6 @@ class VoiceEngine:
                     gen_kwargs["prompt_wav_path"] = str(prompt_wav)
                     gen_kwargs["prompt_text"] = prompt_text
 
-            trace = _BlockTrace(text=self._context_text(chunk), style=chunk.style)
             gen = self.adapter.generate_block(
                 block_text, cancel_event=cancel_event, collect_feats=trace.feats, **gen_kwargs
             )

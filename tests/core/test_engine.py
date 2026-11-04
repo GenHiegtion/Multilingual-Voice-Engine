@@ -242,21 +242,21 @@ def test_clone_mode_controllable_vs_hifi(test_engine: VoiceEngine, monkeypatch: 
 
     # 1. Controllable mode
     test_engine.synthesize(
-        text="(cheerful) Xin chào bạn [laughter]!",
+        text="(cheerful) Xin chào bạn [laughing]!",
         clone_mode="controllable",
         language="vi",
     )
-    assert any("(cheerful)" in t and "[laughter]" in t for t in called_texts)
+    assert any("(cheerful)" in t and "[laughing]" in t for t in called_texts)
 
     called_texts.clear()
 
     # 2. Hifi mode
     test_engine.synthesize(
-        text="(cheerful) Xin chào bạn [laughter]!",
+        text="(cheerful) Xin chào bạn [laughing]!",
         clone_mode="hifi",
         language="vi",
     )
-    assert any("[laughter]" in t and "(cheerful)" not in t for t in called_texts)
+    assert any("[laughing]" in t and "(cheerful)" not in t for t in called_texts)
 
 
 def test_generator_exit_stops_subsequent_blocks(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
@@ -378,8 +378,44 @@ def test_clone_chains_previous_block_context(test_engine: VoiceEngine, monkeypat
         assert cache["mode"] == "ref_continuation"
         assert cache["ref_audio_feat"] is fake.caches[0]["ref_audio_feat"]
         assert cache["audio_feat"].shape == (fake.patches, 2, 3)
-    assert fake.caches[1]["prompt_text"] == "Sentence 0. "
-    assert fake.caches[2]["prompt_text"] == "Sentence 1. "
+    assert fake.caches[1]["prompt_text"] == "(calm)Sentence 0. "
+    assert fake.caches[2]["prompt_text"] == "(calm)Sentence 1. "
+
+
+def test_clone_chain_keeps_style_only_at_text_start(
+    test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """The (style) instruction must lead the text the model reads, never appear mid-text."""
+    fake = _chain_engine(test_engine, monkeypatch, _blocks("calm", "calm", "calm"))
+    test_engine.synthesize("x", language="en", reference_wav="ref.wav", voice_id="v")
+
+    assert fake.texts == ["(calm)Sentence 0.", "Sentence 1.", "Sentence 2."]
+    for cache, target in zip(fake.caches, fake.texts, strict=True):
+        full = cache.get("prompt_text", "") + target
+        assert full.startswith("(calm)")
+        assert full.count("(") == 1
+
+
+def test_clone_chain_preserves_vocalization_tags(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
+    """[tag] markers stay in the continuation text so it matches the audio that contains them."""
+    from voice_engine.core.text import Chunk
+
+    chunks = [
+        Chunk(text="[laughing] Hello there.", style=None, boundary_type="sentence"),
+        Chunk(text="Next one.", style=None, boundary_type="sentence"),
+    ]
+    fake = _chain_engine(test_engine, monkeypatch, chunks)
+    test_engine.synthesize("x", language="en", reference_wav="ref.wav", voice_id="v")
+    assert fake.caches[1]["prompt_text"] == "[laughing] Hello there. "
+
+
+def test_clone_chain_skips_runaway_previous_block(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
+    """A previous block far longer than its text warrants is not used as context."""
+    fake = _chain_engine(test_engine, monkeypatch, _blocks(None, None))
+    monkeypatch.setattr("voice_engine.core.engine.estimate_sec", lambda text: 0.2)
+    test_engine.synthesize("x", language="en", reference_wav="ref.wav", voice_id="v")
+    assert all(c["mode"] == "reference" for c in fake.caches)
+    assert fake.texts == ["Sentence 0.", "Sentence 1."]
 
 
 def test_clone_chain_disabled_uses_base_cache(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):

@@ -42,19 +42,25 @@ def test_estimate_sec_calculation() -> None:
     assert pytest.approx(estimate_sec(cjk_text), rel=1e-2) == len(cjk_text) / CJK_CPS
 
     # Text with tags: tags should add TAG_SEC (0.4s) regardless of tag name length
-    text_with_tag = "Xin chào các bạn [laughter] [whispering]"
+    text_with_tag = "Xin chào các bạn [laughing] [sigh]"
     clean_text = "Xin chào các bạn"
     expected = len(clean_text) / DEFAULT_CPS + 2 * TAG_SEC
     assert pytest.approx(estimate_sec(text_with_tag), rel=1e-2) == expected
 
 
 def test_tag_normalization_and_filtering() -> None:
-    """Ensure standard tags are normalized, synonyms mapped, and unknown tags stripped."""
-    # Synonyms & casing (2 tags)
-    raw = "Haha [Laughter] and [laughing] end."
-    norm = normalize_tags(raw)
-    assert "[laughter]" in norm
-    assert norm.count("[laughter]") == 2
+    """Ensure tags keep their official spelling, case variants are canonicalized, unknown tags stripped."""
+    # Case variants map to the canonical spelling; names are never remapped to other tags
+    norm = normalize_tags("Haha [Laughing] and [laughing] end.")
+    assert norm == "Haha [laughing] and [laughing] end."
+    assert normalize_tags("Hmm [uhm] and [QUESTION-AH] and [Shh]", max_tags=3) == (
+        "Hmm [Uhm] and [Question-ah] and [Shh]"
+    )
+    assert "[laughter]" not in normalize_tags("Haha [laughing]")
+    assert normalize_tags("Haha [laugh]") == "Haha"
+
+    # Legacy tags (not in the official table) are kept as-is
+    assert normalize_tags("A [whispering] B [laughter]") == "A [whispering] B [laughter]"
 
     # Unknown tag removal
     raw_unknown = "Hello [unknown_sound_xyz] friend"
@@ -63,7 +69,7 @@ def test_tag_normalization_and_filtering() -> None:
     assert "Hello friend" in norm_unknown
 
     # Max 2 tags limit
-    raw_many = "[laughter] [gasp] [pant] [sigh] lots of sounds"
+    raw_many = "[laughing] [gasp] [pant] [sigh] lots of sounds"
     norm_many = normalize_tags(raw_many, max_tags=2)
     assert norm_many.count("[") == 2
 
@@ -279,11 +285,10 @@ def test_feed_lookahead_open_bracket_safe() -> None:
     c2 = chunker.feed("ing] bạn ơi. ")
     c3 = chunker.flush()
     all_texts = " ".join(c.text for c in c1 + c2 + c3)
-    # [laughing] must be normalized to [laughter] via TAG_SYNONYMS
-    assert "[laughter]" in all_texts, "[laughing] must be normalized to [laughter]"
-    # The broken half-tag '[laugh' (without closing bracket) must not appear as raw text
+    # The tag split across feeds is reassembled into the official [laughing] tag
+    assert "[laughing]" in all_texts, "Split tag must be reassembled as [laughing]"
+    assert "[laughter]" not in all_texts, "[laughing] must not be remapped to another tag"
     assert "[laugh]" not in all_texts, "Partial unclosed tag literal must not appear in output"
-    assert "[laughing]" not in all_texts, "Original un-normalized form must not appear"
 
 
 def test_short_sentence_before_new_style_merges_into_previous() -> None:
@@ -304,12 +309,12 @@ def test_short_sentence_before_new_style_merges_into_previous() -> None:
 
 def test_tag_at_end_of_text_merges_into_previous_sentence() -> None:
     """A trailing standalone tag is merged into the preceding sentence, not emitted separately."""
-    text = "Xin chào bạn. [laughter]"
+    text = "Xin chào bạn. [laughing]"
     chunks = split_text(text, lang="vi")
     # Must produce exactly one chunk containing both the sentence and the tag
     assert len(chunks) == 1, "Trailing tag must not become a separate chunk"
     assert "Xin chào bạn." in chunks[0].text
-    assert "[laughter]" in chunks[0].text
+    assert "[laughing]" in chunks[0].text
 
 
 def test_streaming_orphan_short_sentence_does_not_repeat_previous_text() -> None:
