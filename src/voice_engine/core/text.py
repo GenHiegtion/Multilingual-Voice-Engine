@@ -14,6 +14,8 @@ __all__ = [
     "Chunk",
     "DEFAULT_CPS",
     "LANG_RULES",
+    "LEGACY_TAGS",
+    "OFFICIAL_TAGS",
     "LangRules",
     "RECOMMENDED_TAGS",
     "StreamingChunker",
@@ -33,11 +35,29 @@ TAG_RE = re.compile(r"\[([a-zA-Z0-9_\-]+)\]")
 STYLE_START_RE = re.compile(r"^\s*\(([^\)]*)\)\s*")
 NUMBER_PROTECT_RE = re.compile(r"\b\d+([.,٫/:]\d+)+\b")
 
-# Recommended VoxCPM2 tags and synonym normalization mapping
-RECOMMENDED_TAGS: frozenset[str] = frozenset(
+# Official VoxCPM2 non-verbal tags (spelling and casing as documented in the VoxCPM cookbook,
+# https://voxcpm.readthedocs.io/en/latest/cookbook.html). Input text must use these exact names;
+# only letter case is normalized, names are never remapped to other tags.
+OFFICIAL_TAGS: frozenset[str] = frozenset(
     {
-        "laughter",
+        "laughing",
         "sigh",
+        "Uhm",
+        "Shh",
+        "Question-ah",
+        "Question-ei",
+        "Question-en",
+        "Question-oh",
+        "Surprise-wa",
+        "Surprise-yo",
+        "Dissatisfaction-hnn",
+    }
+)
+
+# Tags kept from earlier versions of this project. They are not in the official VoxCPM2 table,
+# so their effect is unverified; they are passed through to the model as-is.
+LEGACY_TAGS: frozenset[str] = frozenset(
+    {
         "gasp",
         "pant",
         "groan",
@@ -52,17 +72,10 @@ RECOMMENDED_TAGS: frozenset[str] = frozenset(
     }
 )
 
-TAG_SYNONYMS: dict[str, str] = {
-    "laugh": "laughter",
-    "laughing": "laughter",
-    "chuckle": "snicker",
-    "throat-clearing": "clear-throat",
-    "throat_clearing": "clear-throat",
-    "sob": "crying",
-    "cry": "crying",
-    "scream": "screaming",
-    "whisper": "whispering",
-}
+RECOMMENDED_TAGS: frozenset[str] = OFFICIAL_TAGS | LEGACY_TAGS
+
+# Case-insensitive lookup returning the canonical spelling, e.g. "uhm" -> "Uhm".
+_TAG_CANONICAL: dict[str, str] = {tag.lower(): tag for tag in RECOMMENDED_TAGS}
 
 # Standard abbreviations
 VI_ABBR: frozenset[str] = frozenset(
@@ -177,19 +190,20 @@ def estimate_sec(text: str) -> float:
 
 
 def normalize_tags(text: str, keep_unknown_tags: bool = False, max_tags: int = 2) -> str:
-    """Normalize vocalization tags: lowercase, synonym mapping, removal of unknown/excess tags."""
+    """Normalize vocalization tags: canonical spelling, removal of unknown/excess tags."""
     tags_found: list[tuple[int, int, str]] = []
 
     for match in TAG_RE.finditer(text):
         tag_raw = match.group(1).strip()
-        tag_lower = tag_raw.lower()
-        tag_norm = TAG_SYNONYMS.get(tag_lower, tag_lower)
+        tag_norm = _TAG_CANONICAL.get(tag_raw.lower())
 
-        if tag_norm not in RECOMMENDED_TAGS and not keep_unknown_tags:
+        if tag_norm is not None:
+            tags_found.append((match.start(), match.end(), f"[{tag_norm}]"))
+        elif keep_unknown_tags:
+            tags_found.append((match.start(), match.end(), f"[{tag_raw}]"))
+        else:
             log.warning("Unknown tag '[%s]' removed from synthesis text.", tag_raw)
             tags_found.append((match.start(), match.end(), ""))
-        else:
-            tags_found.append((match.start(), match.end(), f"[{tag_norm}]"))
 
     # Reconstruct text with valid tags while limiting to max_tags
     pieces: list[str] = []
