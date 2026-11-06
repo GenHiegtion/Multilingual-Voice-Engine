@@ -44,8 +44,9 @@ Voice-Engine includes a 2-stage chunking and audio stitching pipeline (`Streamin
   - The chunker emits a warning if non-ASCII characters appear inside style tags.
   - Parentheses in the middle of a sentence are preserved as standard text. Full-width CJK parentheses `（ ）` are always treated as standard text.
 - **Auditory Tags `[tag]`**:
-  - Tags in square brackets `[ ... ]` (such as `[laughter]`, `[sigh]`, `[gasp]`, `[pant]`, `[groan]`, `[snicker]`, `[cough]`, `[yawn]`, `[giggle]`, `[clear-throat]`, `[screaming]`, `[whispering]`, `[crying]`) represent non-speech vocalizations.
-  - Recommended tags are normalized (`[Laughter]` ➔ `[laughter]`). Non-standard tags are stripped and logged (configurable). Max 2 tags per sentence.
+  - Tags in square brackets `[ ... ]` represent non-speech vocalizations. Use the official VoxCPM2 tag names exactly as documented in the [VoxCPM cookbook](https://voxcpm.readthedocs.io/en/latest/cookbook.html): `[laughing]`, `[sigh]`, `[Uhm]`, `[Shh]`, `[Question-ah]`, `[Question-ei]`, `[Question-en]`, `[Question-oh]`, `[Surprise-wa]`, `[Surprise-yo]`, `[Dissatisfaction-hnn]`.
+  - Legacy tags kept from earlier versions (not in the official table, effect unverified): `[gasp]`, `[pant]`, `[groan]`, `[snicker]`, `[cough]`, `[yawn]`, `[giggle]`, `[clear-throat]`, `[screaming]`, `[whispering]`, `[crying]`.
+  - Tag names are not remapped (`[laugh]` is *not* converted to `[laughing]`); only letter case is canonicalized (`[Laughing]` ➔ `[laughing]`, `[uhm]` ➔ `[Uhm]`). Unknown tags are stripped and logged (configurable). Max 2 tags per sentence.
 - **Language Parameter `lang`**:
   - Default: `"auto"` (unifies lookahead and segmentation rules across all supported scripts).
   - Explicit: `en`, `ar`, `es`, `fr`, `hi`, `pt`, `vi`, `zh`.
@@ -303,6 +304,7 @@ This script automatically:
 | `DEVICE` | `auto` | Execution device priority: `auto` (CUDA -> MPS -> CPU), `cuda`, `mps`, or `cpu` |
 | `LOAD_DENOISER` | `false` | Enable post-processing denoiser module |
 | `RECORD_SESSIONS` | `true` | Save audio output and metadata to disk (set `false` on production) |
+| `CLONE_CHAIN_CONTEXT` | `true` | Voice Cloning: continue each text block from the previous block\'s audio for consistent voice across sentences |
 | `MAX_AUDIO_SECONDS` | `300` | Maximum audio duration threshold |
 | `OUTPUT_DIR` | `./outputs` | Directory for saving audio records and outputs |
 | `REQUEST_TIMEOUT` | `120.0` | API request timeout threshold in seconds |

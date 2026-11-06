@@ -14,6 +14,8 @@ __all__ = [
     "Chunk",
     "DEFAULT_CPS",
     "LANG_RULES",
+    "LEGACY_TAGS",
+    "OFFICIAL_TAGS",
     "LangRules",
     "RECOMMENDED_TAGS",
     "StreamingChunker",
@@ -33,11 +35,29 @@ TAG_RE = re.compile(r"\[([a-zA-Z0-9_\-]+)\]")
 STYLE_START_RE = re.compile(r"^\s*\(([^\)]*)\)\s*")
 NUMBER_PROTECT_RE = re.compile(r"\b\d+([.,٫/:]\d+)+\b")
 
-# Recommended VoxCPM2 tags and synonym normalization mapping
-RECOMMENDED_TAGS: frozenset[str] = frozenset(
+# Official VoxCPM2 non-verbal tags (spelling and casing as documented in the VoxCPM cookbook,
+# https://voxcpm.readthedocs.io/en/latest/cookbook.html). Input text must use these exact names;
+# only letter case is normalized, names are never remapped to other tags.
+OFFICIAL_TAGS: frozenset[str] = frozenset(
     {
-        "laughter",
+        "laughing",
         "sigh",
+        "Uhm",
+        "Shh",
+        "Question-ah",
+        "Question-ei",
+        "Question-en",
+        "Question-oh",
+        "Surprise-wa",
+        "Surprise-yo",
+        "Dissatisfaction-hnn",
+    }
+)
+
+# Tags kept from earlier versions of this project. They are not in the official VoxCPM2 table,
+# so their effect is unverified; they are passed through to the model as-is.
+LEGACY_TAGS: frozenset[str] = frozenset(
+    {
         "gasp",
         "pant",
         "groan",
@@ -52,17 +72,10 @@ RECOMMENDED_TAGS: frozenset[str] = frozenset(
     }
 )
 
-TAG_SYNONYMS: dict[str, str] = {
-    "laugh": "laughter",
-    "laughing": "laughter",
-    "chuckle": "snicker",
-    "throat-clearing": "clear-throat",
-    "throat_clearing": "clear-throat",
-    "sob": "crying",
-    "cry": "crying",
-    "scream": "screaming",
-    "whisper": "whispering",
-}
+RECOMMENDED_TAGS: frozenset[str] = OFFICIAL_TAGS | LEGACY_TAGS
+
+# Case-insensitive lookup returning the canonical spelling, e.g. "uhm" -> "Uhm".
+_TAG_CANONICAL: dict[str, str] = {tag.lower(): tag for tag in RECOMMENDED_TAGS}
 
 # Standard abbreviations
 VI_ABBR: frozenset[str] = frozenset(
@@ -177,19 +190,20 @@ def estimate_sec(text: str) -> float:
 
 
 def normalize_tags(text: str, keep_unknown_tags: bool = False, max_tags: int = 2) -> str:
-    """Normalize vocalization tags: lowercase, synonym mapping, removal of unknown/excess tags."""
+    """Normalize vocalization tags: canonical spelling, removal of unknown/excess tags."""
     tags_found: list[tuple[int, int, str]] = []
 
     for match in TAG_RE.finditer(text):
         tag_raw = match.group(1).strip()
-        tag_lower = tag_raw.lower()
-        tag_norm = TAG_SYNONYMS.get(tag_lower, tag_lower)
+        tag_norm = _TAG_CANONICAL.get(tag_raw.lower())
 
-        if tag_norm not in RECOMMENDED_TAGS and not keep_unknown_tags:
+        if tag_norm is not None:
+            tags_found.append((match.start(), match.end(), f"[{tag_norm}]"))
+        elif keep_unknown_tags:
+            tags_found.append((match.start(), match.end(), f"[{tag_raw}]"))
+        else:
             log.warning("Unknown tag '[%s]' removed from synthesis text.", tag_raw)
             tags_found.append((match.start(), match.end(), ""))
-        else:
-            tags_found.append((match.start(), match.end(), f"[{tag_norm}]"))
 
     # Reconstruct text with valid tags while limiting to max_tags
     pieces: list[str] = []
@@ -292,7 +306,7 @@ class StreamingChunker:
             if sentence_raw:
                 norm_sentence = normalize_tags(sentence_raw, keep_unknown_tags=self.keep_unknown_tags)
                 if norm_sentence:
-                    self._accumulated_sentences.append((norm_sentence, b_type, self.current_style))
+                    self._append_sentence(norm_sentence, b_type)
 
         if is_flush:
             # Handle any leftover in buffer
@@ -300,7 +314,7 @@ class StreamingChunker:
             if leftover:
                 norm_leftover = normalize_tags(leftover, keep_unknown_tags=self.keep_unknown_tags)
                 if norm_leftover:
-                    self._accumulated_sentences.append((norm_leftover, "sentence", self.current_style))
+                    self._append_sentence(norm_leftover, "sentence")
             self._buffer = ""
 
         # Check and build blocks from accumulated sentences
@@ -308,6 +322,27 @@ class StreamingChunker:
         chunks.extend(ready_blocks)
 
         return chunks
+
+    def _append_sentence(self, text: str, b_type: str) -> None:
+        """Queue a sentence, joining it to the previous one when it opens with a [tag].
+
+        A vocalization tag at the start of its own block sits right after a block boundary,
+        where it is weak and the first word gets distorted. Keeping it inside the previous
+        sentence's block lets the model produce the tag mid-utterance. Only merges within
+        the same style, never across a paragraph break, and never beyond the block limit.
+        """
+        acc = self._accumulated_sentences
+        if acc and TAG_RE.match(text):
+            prev_text, prev_b_type, prev_style = acc[-1]
+            merged = f"{prev_text} {text}"
+            if (
+                prev_style == self.current_style
+                and prev_b_type != "paragraph"
+                and estimate_sec(merged) <= self.block_target_sec[1]
+            ):
+                acc[-1] = (merged, b_type, prev_style)
+                return
+        acc.append((text, b_type, self.current_style))
 
     @staticmethod
     def _compute_protected_spans(text: str) -> list[tuple[int, int]]:
@@ -530,11 +565,14 @@ class StreamingChunker:
             to_commit = self._accumulated_sentences[:commit_idx]
             self._accumulated_sentences = self._accumulated_sentences[commit_idx:]
 
-            for text_part, b_type, part_style in to_commit:
+            for commit_pos, (text_part, b_type, part_style) in enumerate(to_commit):
                 split_parts = self._split_long_sentence_if_needed(text_part, original_b_type=b_type)
+                is_last_commit = commit_pos == len(to_commit) - 1
                 for p_idx, (part, part_b_type) in enumerate(split_parts):
                     is_last_in_split = p_idx == len(split_parts) - 1
-                    is_final_chunk = is_flush and not self._accumulated_sentences and is_last_in_split
+                    is_final_chunk = (
+                        is_flush and not self._accumulated_sentences and is_last_commit and is_last_in_split
+                    )
                     b: Literal["soft", "sentence", "paragraph", "end"] = (
                         "end" if is_final_chunk else part_b_type
                     )

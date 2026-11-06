@@ -13,7 +13,7 @@ import numpy as np
 
 log = logging.getLogger("voice_engine.core.voxcpm_adapter")
 
-__all__ = ["PromptCacheLRU", "VoxCPMAdapter"]
+__all__ = ["PromptCacheLRU", "VoxCPMAdapter", "build_chained_cache"]
 
 
 def _to_numpy_audio(data: Any) -> np.ndarray:
@@ -29,6 +29,30 @@ def _to_numpy_audio(data: Any) -> np.ndarray:
     if hasattr(data, "numpy"):
         data = data.numpy()
     return np.asarray(data, dtype=np.float32)
+
+
+def build_chained_cache(
+    base_cache: dict[str, Any],
+    prev_text: str,
+    prev_feats: list[Any],
+) -> dict[str, Any] | None:
+    """Build a ``ref_continuation`` cache that continues from the previous block.
+
+    Keeps the original reference audio (timbre anchor) and uses only the single
+    previous block as continuation context, so the context never grows with text length.
+    Returns None when chaining does not apply (non-reference cache or no features).
+    """
+    if not prev_feats or base_cache.get("mode") != "reference" or "ref_audio_feat" not in base_cache:
+        return None
+
+    import torch
+
+    return {
+        "ref_audio_feat": base_cache["ref_audio_feat"],
+        "prompt_text": prev_text,
+        "audio_feat": torch.stack(prev_feats, dim=0),
+        "mode": "ref_continuation",
+    }
 
 
 class PromptCacheLRU:
@@ -128,12 +152,17 @@ class VoxCPMAdapter:
         cancel_event: threading.Event | None = None,
         prompt_cache: dict[str, Any] | None = None,
         timeout_step: float = 0.05,
+        collect_feats: list[Any] | None = None,
         **kwargs: Any,
     ) -> Generator[np.ndarray, None, None]:
         """Synthesize a single text block with per-block lock acquisition.
 
         Waits for lock in non-blocking increments checking ``cancel_event``.
         Releases the lock and closes inner generators unconditionally on exit.
+
+        When ``collect_feats`` is given and a prompt cache is used, the latent patch
+        generated at each step (shape ``(patch, dim)``) is appended to it so the caller
+        can chain this block as context for the next one.
         """
         # Wait for lock acquisition while remaining responsive to cancellation
         while not self._lock.acquire(timeout=timeout_step):
@@ -173,6 +202,11 @@ class VoxCPMAdapter:
                         if cancel_event is not None and cancel_event.is_set():
                             log.info("Generation cancelled during chunk streaming.")
                             return
+                        if collect_feats is not None and isinstance(item, tuple) and len(item) >= 3:
+                            feat_seq = item[2]
+                            if feat_seq:
+                                newest = feat_seq[-1].detach().cpu()
+                                collect_feats.append(newest.reshape(*newest.shape[-2:]))
                         yield _to_numpy_audio(item)
                 finally:
                     if hasattr(generate_result, "close") and callable(generate_result.close):

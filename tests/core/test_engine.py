@@ -242,21 +242,21 @@ def test_clone_mode_controllable_vs_hifi(test_engine: VoiceEngine, monkeypatch: 
 
     # 1. Controllable mode
     test_engine.synthesize(
-        text="(cheerful) Xin chào bạn [laughter]!",
+        text="(cheerful) Xin chào bạn [laughing]!",
         clone_mode="controllable",
         language="vi",
     )
-    assert any("(cheerful)" in t and "[laughter]" in t for t in called_texts)
+    assert any("(cheerful)" in t and "[laughing]" in t for t in called_texts)
 
     called_texts.clear()
 
     # 2. Hifi mode
     test_engine.synthesize(
-        text="(cheerful) Xin chào bạn [laughter]!",
+        text="(cheerful) Xin chào bạn [laughing]!",
         clone_mode="hifi",
         language="vi",
     )
-    assert any("[laughter]" in t and "(cheerful)" not in t for t in called_texts)
+    assert any("[laughing]" in t and "(cheerful)" not in t for t in called_texts)
 
 
 def test_generator_exit_stops_subsequent_blocks(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
@@ -324,3 +324,162 @@ def test_resolve_device_priority_order(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("torch.cuda.is_available", lambda: False)
     monkeypatch.setattr("torch.backends.mps.is_available", lambda: False)
     assert resolve_device("auto") == "cpu"
+
+
+class _FakeTTSModel:
+    """Fake VoxCPM ``tts_model`` recording every prompt cache and RNG state it receives."""
+
+    def __init__(self, sample_rate: int, patches: int = 3) -> None:
+        self.sample_rate = sample_rate
+        self.patches = patches
+        self.caches: list[dict] = []
+        self.texts: list[str] = []
+        self.rng_values: list[float] = []
+
+    def build_prompt_cache(self, prompt_text=None, prompt_wav_path=None, reference_wav_path=None):
+        import torch
+
+        return {"ref_audio_feat": torch.zeros(2, 2, 3), "mode": "reference"}
+
+    def _generate_with_prompt_cache(self, target_text, prompt_cache, **kwargs):
+        import torch
+
+        self.caches.append(prompt_cache)
+        self.texts.append(target_text)
+        self.rng_values.append(float(torch.rand(1)))
+        seq: list = []
+        for i in range(self.patches):
+            seq.append(torch.full((1, 1, 2, 3), float(i + 1)))
+            audio = np.zeros((1, self.sample_rate // self.patches + 1), dtype=np.float32)
+            yield (audio, None, list(seq))
+
+
+def _chain_engine(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch, chunks: list) -> _FakeTTSModel:
+    fake = _FakeTTSModel(test_engine.sample_rate)
+    test_engine._voxcpm.tts_model = fake
+    test_engine._adapter = None
+    monkeypatch.setattr("voice_engine.core.engine.split_text", lambda *a, **k: chunks)
+    return fake
+
+
+def _blocks(*styles: str | None) -> list:
+    from voice_engine.core.text import Chunk
+
+    return [Chunk(text=f"Sentence {i}.", style=s, boundary_type="sentence") for i, s in enumerate(styles)]
+
+
+def test_clone_chains_previous_block_context(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
+    """Blocks after the first continue from only the single previous block, keeping the reference."""
+    fake = _chain_engine(test_engine, monkeypatch, _blocks("calm", "calm", "calm"))
+    test_engine.synthesize("x", language="en", reference_wav="ref.wav", voice_id="v")
+
+    assert fake.caches[0]["mode"] == "reference"
+    for cache in fake.caches[1:]:
+        assert cache["mode"] == "ref_continuation"
+        assert cache["ref_audio_feat"] is fake.caches[0]["ref_audio_feat"]
+        assert cache["audio_feat"].shape == (fake.patches, 2, 3)
+    assert fake.caches[1]["prompt_text"] == "(calm)Sentence 0. "
+    assert fake.caches[2]["prompt_text"] == "(calm)Sentence 1. "
+
+
+def test_clone_chain_keeps_style_only_at_text_start(
+    test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """The (style) instruction must lead the text the model reads, never appear mid-text."""
+    fake = _chain_engine(test_engine, monkeypatch, _blocks("calm", "calm", "calm"))
+    test_engine.synthesize("x", language="en", reference_wav="ref.wav", voice_id="v")
+
+    assert fake.texts == ["(calm)Sentence 0.", "Sentence 1.", "Sentence 2."]
+    for cache, target in zip(fake.caches, fake.texts, strict=True):
+        full = cache.get("prompt_text", "") + target
+        assert full.startswith("(calm)")
+        assert full.count("(") == 1
+
+
+def test_clone_chain_preserves_vocalization_tags(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
+    """[tag] markers stay in the continuation text so it matches the audio that contains them."""
+    from voice_engine.core.text import Chunk
+
+    chunks = [
+        Chunk(text="[laughing] Hello there.", style=None, boundary_type="sentence"),
+        Chunk(text="Next one.", style=None, boundary_type="sentence"),
+    ]
+    fake = _chain_engine(test_engine, monkeypatch, chunks)
+    test_engine.synthesize("x", language="en", reference_wav="ref.wav", voice_id="v")
+    assert fake.caches[1]["prompt_text"] == "[laughing] Hello there. "
+
+
+def test_clone_chain_skips_runaway_previous_block(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
+    """A previous block far longer than its text warrants is not used as context."""
+    fake = _chain_engine(test_engine, monkeypatch, _blocks(None, None))
+    monkeypatch.setattr("voice_engine.core.engine.estimate_sec", lambda text: 0.2)
+    test_engine.synthesize("x", language="en", reference_wav="ref.wav", voice_id="v")
+    assert all(c["mode"] == "reference" for c in fake.caches)
+    assert fake.texts == ["Sentence 0.", "Sentence 1."]
+
+
+def test_clone_chain_disabled_uses_base_cache(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
+    """chain_context=False keeps every block independent."""
+    fake = _chain_engine(test_engine, monkeypatch, _blocks(None, None))
+    test_engine.synthesize("x", language="en", reference_wav="ref.wav", voice_id="v", chain_context=False)
+    assert all(c["mode"] == "reference" for c in fake.caches)
+
+
+def test_clone_chain_breaks_on_style_change(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
+    """A style change between blocks must not carry the previous block's context."""
+    fake = _chain_engine(test_engine, monkeypatch, _blocks("happy", "sad", "sad"))
+    test_engine.synthesize("x", language="en", reference_wav="ref.wav", voice_id="v")
+    assert [c["mode"] for c in fake.caches] == ["reference", "reference", "ref_continuation"]
+
+
+def test_clone_chain_skips_non_reference_cache(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
+    """Ultimate cloning (continuation cache) is left untouched."""
+    fake = _chain_engine(test_engine, monkeypatch, _blocks(None, None))
+    fake.build_prompt_cache = lambda **kw: {"audio_feat": None, "prompt_text": "p", "mode": "continuation"}
+    test_engine.synthesize("x", language="en", prompt_wav="p.wav", prompt_text="p", voice_id="v")
+    assert all(c["mode"] == "continuation" for c in fake.caches)
+
+
+def test_clone_chain_skips_too_short_previous_block(
+    test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch
+):
+    """A previous block shorter than the minimum is not used as context."""
+    fake = _chain_engine(test_engine, monkeypatch, _blocks(None, None))
+    fake.sample_rate = test_engine.sample_rate // 10  # blocks of ~0.1s
+    test_engine.synthesize("x", language="en", reference_wav="ref.wav", voice_id="v")
+    assert all(c["mode"] == "reference" for c in fake.caches)
+
+
+def test_clone_chain_streaming(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
+    """Streaming synthesis chains blocks the same way."""
+    fake = _chain_engine(test_engine, monkeypatch, _blocks(None, None))
+    list(test_engine.synthesize_streaming("x", language="en", reference_wav="ref.wav", voice_id="v"))
+    assert [c["mode"] for c in fake.caches] == ["reference", "ref_continuation"]
+
+
+def test_seed_reapplied_for_every_block(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
+    """Each block starts from the same RNG state when a seed is given."""
+    fake = _chain_engine(test_engine, monkeypatch, _blocks(None, None, None))
+    test_engine.synthesize("x", language="en", reference_wav="ref.wav", voice_id="v", seed=42)
+    assert len(set(fake.rng_values)) == 1
+
+    fake.rng_values.clear()
+    list(
+        test_engine.synthesize_streaming("x", language="en", reference_wav="ref.wav", voice_id="v2", seed=42)
+    )
+    assert len(set(fake.rng_values)) == 1
+
+
+def test_streaming_publishes_delivery_metrics(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
+    """Streaming records pacing metrics and per-block chaining details in last_metrics."""
+    _chain_engine(test_engine, monkeypatch, _blocks(None, None, None))
+    test_engine.last_metrics = {}
+    list(test_engine.synthesize_streaming("x", language="en", reference_wav="ref.wav", voice_id="v"))
+
+    metrics = test_engine.last_metrics
+    assert metrics["chain_context"] is True
+    assert metrics["delivered_chunks"] > 0
+    assert metrics["audio_duration_seconds"] > 0
+    assert {"underrun_count", "min_prebuffer_seconds", "max_delivery_gap_seconds"} <= metrics.keys()
+    assert [b["chained"] for b in metrics["blocks"]] == [False, True, True]
+    assert all(b["audio_seconds"] > 0 for b in metrics["blocks"])
