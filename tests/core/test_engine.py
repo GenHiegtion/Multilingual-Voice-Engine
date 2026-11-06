@@ -468,3 +468,18 @@ def test_seed_reapplied_for_every_block(test_engine: VoiceEngine, monkeypatch: p
         test_engine.synthesize_streaming("x", language="en", reference_wav="ref.wav", voice_id="v2", seed=42)
     )
     assert len(set(fake.rng_values)) == 1
+
+
+def test_streaming_publishes_delivery_metrics(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
+    """Streaming records pacing metrics and per-block chaining details in last_metrics."""
+    _chain_engine(test_engine, monkeypatch, _blocks(None, None, None))
+    test_engine.last_metrics = {}
+    list(test_engine.synthesize_streaming("x", language="en", reference_wav="ref.wav", voice_id="v"))
+
+    metrics = test_engine.last_metrics
+    assert metrics["chain_context"] is True
+    assert metrics["delivered_chunks"] > 0
+    assert metrics["audio_duration_seconds"] > 0
+    assert {"underrun_count", "min_prebuffer_seconds", "max_delivery_gap_seconds"} <= metrics.keys()
+    assert [b["chained"] for b in metrics["blocks"]] == [False, True, True]
+    assert all(b["audio_seconds"] > 0 for b in metrics["blocks"])

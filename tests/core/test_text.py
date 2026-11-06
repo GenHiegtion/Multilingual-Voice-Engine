@@ -336,3 +336,54 @@ def test_streaming_orphan_short_sentence_does_not_repeat_previous_text() -> None
     # Trailing chunk must be ONLY the orphan text, never repeating the first chunk text
     assert trailing_chunks[0].text == "Yes."
     assert first_chunk_text not in trailing_chunks[0].text
+
+
+def test_sentence_opening_with_tag_merges_into_previous_block() -> None:
+    """A sentence starting with a [tag] is kept in the previous sentence's block."""
+    text = "Chào bạn, hôm nay trời đẹp lắm. [sigh] Mình thấy hơi tiếc nuối vì phải về sớm."
+    chunks = split_text(text, lang="vi")
+    assert len(chunks) == 1
+    assert "đẹp lắm. [sigh] Mình" in chunks[0].text
+
+
+def test_tagged_sentence_not_merged_across_style_or_paragraph() -> None:
+    """Merging must not cross a style change or a paragraph break."""
+    styled = split_text(
+        "Chào bạn, hôm nay trời đẹp lắm. (sad) [sigh] Mình thấy hơi tiếc nuối vì phải về.", lang="vi"
+    )
+    assert len(styled) == 2
+    assert styled[0].style is None
+    assert styled[1].style == "sad"
+
+    paragraph = split_text(
+        "Chào bạn, hôm nay trời đẹp lắm.\n\n[sigh] Mình thấy hơi tiếc nuối vì phải về.", lang="vi"
+    )
+    assert len(paragraph) == 2
+    assert paragraph[1].text.startswith("[sigh]")
+
+
+def test_tagged_sentence_not_merged_beyond_block_limit() -> None:
+    """A merge that would exceed the maximum block duration is skipped."""
+    long_sentence = "Hôm nay mình muốn kể cho các bạn nghe một câu chuyện rất dài về chuyến đi vừa rồi. " * 2
+    text = f"{long_sentence.strip()} [sigh] Mình thấy hơi tiếc nuối vì phải về sớm quá."
+    chunker = StreamingChunker(lang="vi", block_target_sec=(2.0, 6.0))
+    chunker._buffer = text
+    chunks = chunker.flush()
+    assert any(c.text.startswith("[sigh]") for c in chunks)
+
+
+def test_tagged_first_sentence_has_nothing_to_merge_with() -> None:
+    """A tag on the very first sentence stays where it is."""
+    chunks = split_text("[laughing] Chào bạn, hôm nay trời đẹp lắm nhỉ.", lang="vi")
+    assert len(chunks) == 1
+    assert chunks[0].text.startswith("[laughing]")
+
+
+def test_only_last_chunk_is_marked_end() -> None:
+    """Several sentences committed together must not all be flagged as the end of the text."""
+    chunks = split_text(
+        "Xin chào các bạn hôm nay thế nào. Mình khỏe lắm cảm ơn bạn nhiều. Hẹn gặp lại bạn vào ngày mai nhé.",
+        lang="vi",
+    )
+    assert len(chunks) == 3
+    assert [c.boundary_type for c in chunks] == ["sentence", "sentence", "end"]

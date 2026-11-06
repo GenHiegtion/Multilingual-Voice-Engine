@@ -306,7 +306,7 @@ class StreamingChunker:
             if sentence_raw:
                 norm_sentence = normalize_tags(sentence_raw, keep_unknown_tags=self.keep_unknown_tags)
                 if norm_sentence:
-                    self._accumulated_sentences.append((norm_sentence, b_type, self.current_style))
+                    self._append_sentence(norm_sentence, b_type)
 
         if is_flush:
             # Handle any leftover in buffer
@@ -314,7 +314,7 @@ class StreamingChunker:
             if leftover:
                 norm_leftover = normalize_tags(leftover, keep_unknown_tags=self.keep_unknown_tags)
                 if norm_leftover:
-                    self._accumulated_sentences.append((norm_leftover, "sentence", self.current_style))
+                    self._append_sentence(norm_leftover, "sentence")
             self._buffer = ""
 
         # Check and build blocks from accumulated sentences
@@ -322,6 +322,27 @@ class StreamingChunker:
         chunks.extend(ready_blocks)
 
         return chunks
+
+    def _append_sentence(self, text: str, b_type: str) -> None:
+        """Queue a sentence, joining it to the previous one when it opens with a [tag].
+
+        A vocalization tag at the start of its own block sits right after a block boundary,
+        where it is weak and the first word gets distorted. Keeping it inside the previous
+        sentence's block lets the model produce the tag mid-utterance. Only merges within
+        the same style, never across a paragraph break, and never beyond the block limit.
+        """
+        acc = self._accumulated_sentences
+        if acc and TAG_RE.match(text):
+            prev_text, prev_b_type, prev_style = acc[-1]
+            merged = f"{prev_text} {text}"
+            if (
+                prev_style == self.current_style
+                and prev_b_type != "paragraph"
+                and estimate_sec(merged) <= self.block_target_sec[1]
+            ):
+                acc[-1] = (merged, b_type, prev_style)
+                return
+        acc.append((text, b_type, self.current_style))
 
     @staticmethod
     def _compute_protected_spans(text: str) -> list[tuple[int, int]]:
@@ -544,11 +565,14 @@ class StreamingChunker:
             to_commit = self._accumulated_sentences[:commit_idx]
             self._accumulated_sentences = self._accumulated_sentences[commit_idx:]
 
-            for text_part, b_type, part_style in to_commit:
+            for commit_pos, (text_part, b_type, part_style) in enumerate(to_commit):
                 split_parts = self._split_long_sentence_if_needed(text_part, original_b_type=b_type)
+                is_last_commit = commit_pos == len(to_commit) - 1
                 for p_idx, (part, part_b_type) in enumerate(split_parts):
                     is_last_in_split = p_idx == len(split_parts) - 1
-                    is_final_chunk = is_flush and not self._accumulated_sentences and is_last_in_split
+                    is_final_chunk = (
+                        is_flush and not self._accumulated_sentences and is_last_commit and is_last_in_split
+                    )
                     b: Literal["soft", "sentence", "paragraph", "end"] = (
                         "end" if is_final_chunk else part_b_type
                     )
