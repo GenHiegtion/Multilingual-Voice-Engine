@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import contextlib
 import io
+import queue
+import threading
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -126,12 +128,118 @@ def test_handler_streaming_execution(
         }
     }
     chunks = list(rh.handler(job))
-    assert len(chunks) == 4
+    audio = chunks[1:-1]
     assert chunks[0]["type"] == "meta"
     assert chunks[0]["sample_rate"] == 48000
-    assert chunks[1]["type"] == "audio" and chunks[1]["index"] == 0
-    assert chunks[2]["type"] == "audio" and chunks[2]["index"] == 1
-    assert chunks[3]["type"] == "done" and chunks[3]["total_chunks"] == 2
+    assert [c["type"] for c in audio] == ["audio"] * len(audio)
+    assert [c["index"] for c in audio] == list(range(len(audio)))
+    assert b"".join(base64.b64decode(c["chunk"]) for c in audio) == rh.to_pcm16_bytes(
+        np.concatenate([np.full(2400, 0.2, dtype=np.float32), np.full(2400, -0.2, dtype=np.float32)])
+    )
+    done = chunks[-1]
+    assert done["type"] == "done" and done["total_chunks"] == len(audio)
+    assert done["metrics"]["total_time_seconds"] == 0.1
+    assert done["metrics"]["transport"]["audio_duration_seconds"] == 0.1
+
+
+def _gated_stream(gate: threading.Event, produced: threading.Event, cancels: list[threading.Event]):
+    """Build an engine stream that yields once, waits for ``gate``, then yields two more chunks."""
+
+    def stream(**kwargs: Any):
+        cancels.append(kwargs["cancel_event"])
+        yield b"\x01\x00"
+        gate.wait(timeout=5.0)
+        if kwargs["cancel_event"].is_set():
+            return
+        yield b"\x02\x00"
+        yield b"\x03\x00"
+        produced.set()
+
+    return stream
+
+
+def test_stream_generation_continues_during_upload(
+    mock_engine: MagicMock,
+    dummy_wav_b64: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The engine keeps generating while an upload is in flight, and the backlog is joined."""
+    monkeypatch.setattr(rh, "engine", mock_engine)
+    gate, produced = threading.Event(), threading.Event()
+    mock_engine.synthesize_streaming.side_effect = _gated_stream(gate, produced, [])
+
+    gen = rh.handler({"input": {"text": "Slow upload", "ref_audio_base64": dummy_wav_b64}})
+    assert next(gen)["type"] == "meta"
+    first = next(gen)
+    assert base64.b64decode(first["chunk"]) == b"\x01\x00"
+
+    # The handler is suspended at its yield, as it is while the SDK posts `first`
+    gate.set()
+    assert produced.wait(timeout=2.0), "Engine must not wait for the upload to finish"
+
+    rest = list(gen)
+    assert [c["type"] for c in rest] == ["audio", "done"]
+    assert base64.b64decode(rest[0]["chunk"]) == b"\x02\x00\x03\x00"
+    assert rest[1]["total_chunks"] == 2
+
+
+def test_stream_batches_are_capped(monkeypatch: pytest.MonkeyPatch):
+    """A long backlog is split so a single stream message stays bounded."""
+    monkeypatch.setattr(rh, "MAX_STREAM_BATCH_BYTES", 4)
+    pending: queue.SimpleQueue[Any] = queue.SimpleQueue()
+    for part in (b"aa", b"bb", b"cc"):
+        pending.put(part)
+    pending.put(rh._STREAM_END)
+
+    assert list(rh._iter_pcm_batches(pending)) == [b"aabb", b"cc"]
+
+
+def test_stream_closed_early_stops_engine(
+    mock_engine: MagicMock,
+    dummy_wav_b64: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Closing the handler cancels the engine and waits for its thread to exit."""
+    monkeypatch.setattr(rh, "engine", mock_engine)
+    gate, produced = threading.Event(), threading.Event()
+    cancels: list[threading.Event] = []
+    mock_engine.synthesize_streaming.side_effect = _gated_stream(gate, produced, cancels)
+    threads_before = threading.active_count()
+
+    gen = rh.handler({"input": {"text": "Abort", "ref_audio_base64": dummy_wav_b64}})
+    next(gen)
+    next(gen)
+    gate.set()
+    gen.close()
+
+    assert cancels[0].is_set()
+    assert threading.active_count() == threads_before
+
+
+def test_stream_oom_during_generation_reaches_handler(
+    mock_engine: MagicMock,
+    dummy_wav_b64: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """An OOM raised on the engine thread still triggers the handler's OOM recovery."""
+    monkeypatch.setattr(rh, "engine", mock_engine)
+    monkeypatch.setattr(rh, "_pending_oom_cleanup", False)
+
+    def stream(**kwargs: Any):
+        yield b"\x01\x00"
+        raise torch.cuda.OutOfMemoryError("Simulated OOM")
+
+    mock_engine.synthesize_streaming.side_effect = stream
+
+    received: list[dict[str, Any]] = []
+    with pytest.raises(rh.WorkerError) as exc_info:
+        for item in rh.handler({"input": {"text": "OOM", "ref_audio_base64": dummy_wav_b64}}):
+            received.append(item)
+
+    assert exc_info.value.code == "CUDA_OOM"
+    assert received[-1]["type"] == "error"
+    assert received[-1]["error_code"] == "CUDA_OOM"
+    assert rh._pending_oom_cleanup is True
 
 
 def test_handler_batch_execution(

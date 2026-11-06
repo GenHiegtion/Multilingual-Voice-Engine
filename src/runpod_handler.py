@@ -14,12 +14,14 @@ import gc
 import hashlib
 import logging
 import os
+import queue
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +32,7 @@ import torch
 
 from voice_engine.core.audio import audio_to_wav_bytes
 from voice_engine.core.engine import VoiceEngine
+from voice_engine.core.stream_stats import StreamStats
 
 # Ensure src/ is on sys.path if invoked directly
 _SRC_DIR = Path(__file__).resolve().parent
@@ -54,7 +57,10 @@ MAX_TEXT_CHARS_BATCH = int(os.getenv("MAX_TEXT_CHARS_BATCH", "500"))
 MAX_REF_AUDIO_B64_BYTES = 6 * 1024 * 1024  # 6 MB Base64 string limit
 MAX_BATCH_OUTPUT_B64_BYTES = 8 * 1024 * 1024  # 8 MB Base64 WAV limit
 FFMPEG_TIMEOUT_SECONDS = 10.0
+MAX_STREAM_BATCH_BYTES = 256 * 1024  # About 2.7s of 48 kHz PCM16 per stream message
+PRODUCER_JOIN_TIMEOUT_SECONDS = 10.0
 
+_STREAM_END = object()
 _OOM_MARKERS = ("out of memory", "CUBLAS_STATUS_ALLOC_FAILED", "CUDNN_STATUS_ALLOC_FAILED")
 
 ALLOWED_FIELDS = {
@@ -118,13 +124,13 @@ def _schedule_worker_restart_if_unhealthy() -> None:
 # ==============================================================================
 # Audio Formatting & Helper Functions
 # ==============================================================================
-def encode_pcm16(chunk: Any) -> str:
-    """Normalize and encode audio chunk into Base64 raw PCM16 little-endian bytes.
+def to_pcm16_bytes(chunk: Any) -> bytes:
+    """Normalize an audio chunk into raw PCM16 little-endian bytes.
 
     Handles raw bytes, PyTorch tensors (detached from GPU), and NumPy arrays.
     """
     if isinstance(chunk, (bytes, bytearray, memoryview)):
-        return base64.b64encode(bytes(chunk)).decode("ascii")
+        return bytes(chunk)
 
     if isinstance(chunk, torch.Tensor):
         chunk = chunk.detach().float().cpu().numpy()
@@ -134,7 +140,12 @@ def encode_pcm16(chunk: Any) -> str:
         # Convert float normalized (-1.0 to 1.0) to int16 PCM
         arr = (np.clip(arr.astype(np.float32), -1.0, 1.0) * 32767).astype("<i2")
 
-    return base64.b64encode(arr.astype("<i2", copy=False).tobytes()).decode("ascii")
+    return arr.astype("<i2", copy=False).tobytes()
+
+
+def encode_pcm16(chunk: Any) -> str:
+    """Encode an audio chunk into Base64 raw PCM16 little-endian bytes."""
+    return base64.b64encode(to_pcm16_bytes(chunk)).decode("ascii")
 
 
 def make_cache_key(ref_b64: str, prompt_text: str | None) -> str:
@@ -354,10 +365,49 @@ def validate_and_prepare(inp: Any) -> dict[str, Any]:
 # ==============================================================================
 # Execution Branches: Streaming & Batch
 # ==============================================================================
+def _produce_pcm(chunks: Iterable[Any], pending: queue.SimpleQueue[Any]) -> None:
+    """Run the engine to completion, queueing PCM bytes, then the end marker or the failure."""
+    try:
+        for chunk in chunks:
+            pending.put(to_pcm16_bytes(chunk))
+    except BaseException as exc:  # noqa: BLE001 - re-raised on the handler thread
+        pending.put(exc)
+    else:
+        pending.put(_STREAM_END)
+
+
+def _iter_pcm_batches(pending: queue.SimpleQueue[Any]) -> Iterator[bytes]:
+    """Yield PCM from the producer, joining whatever piled up since the previous batch."""
+    finished = False
+    while not finished:
+        batch = bytearray()
+        item = pending.get()
+        while True:
+            if isinstance(item, BaseException):
+                raise item
+            if item is _STREAM_END:
+                finished = True
+                break
+            batch += item
+            if len(batch) >= MAX_STREAM_BATCH_BYTES:
+                break
+            try:
+                item = pending.get_nowait()
+            except queue.Empty:
+                break
+        if batch:
+            yield bytes(batch)
+
+
 def run_stream(req: dict[str, Any]) -> Iterator[dict[str, Any]]:
-    """Execute streaming voice cloning yielding structured envelope chunks."""
+    """Execute streaming voice cloning yielding structured envelope chunks.
+
+    The Runpod SDK awaits an HTTP POST for every yielded item and only then resumes this
+    generator. The engine therefore runs on its own thread, so uploads never pause generation.
+    """
     cancel_event = threading.Event()
     active_engine = get_engine()
+    producer: threading.Thread | None = None
     try:
         cache_key, ref_path = get_ref_audio(req)
         sr = active_engine.sample_rate
@@ -370,9 +420,8 @@ def run_stream(req: dict[str, Any]) -> Iterator[dict[str, Any]]:
             "format": "pcm_s16le",
         }
 
-        # 2. Emit raw audio PCM chunks
-        total_chunks = 0
-        for chunk in active_engine.synthesize_streaming(
+        # 2. Emit raw audio PCM batches while the engine generates on its own thread
+        chunks = active_engine.synthesize_streaming(
             text=req["text"],
             language=req["language"],
             reference_wav=ref_path,
@@ -382,12 +431,25 @@ def run_stream(req: dict[str, Any]) -> Iterator[dict[str, Any]]:
             timesteps=req["timesteps"],
             seed=req["seed"],
             cancel_event=cancel_event,
-        ):
+        )
+        pending: queue.SimpleQueue[Any] = queue.SimpleQueue()
+        producer = threading.Thread(target=_produce_pcm, args=(chunks, pending), daemon=True)
+        transport = StreamStats(time.perf_counter(), sr)
+        upload_seconds = 0.0
+        total_chunks = 0
+        producer.start()
+
+        for pcm in _iter_pcm_batches(pending):
+            upload_start = time.perf_counter()
             yield {
                 "type": "audio",
                 "index": total_chunks,
-                "chunk": encode_pcm16(chunk),
+                "chunk": base64.b64encode(pcm).decode("ascii"),
             }
+            # Resumed once the SDK has finished posting the batch to Runpod
+            uploaded_at = time.perf_counter()
+            upload_seconds += uploaded_at - upload_start
+            transport.add_delivery(uploaded_at, len(pcm))
             total_chunks += 1
 
         if total_chunks == 0:
@@ -397,10 +459,15 @@ def run_stream(req: dict[str, Any]) -> Iterator[dict[str, Any]]:
         yield {
             "type": "done",
             "total_chunks": total_chunks,
-            "metrics": active_engine.last_metrics,
+            "metrics": {
+                **active_engine.last_metrics,
+                "transport": {"upload_seconds": round(upload_seconds, 3), **transport.summary()},
+            },
         }
     finally:
         cancel_event.set()
+        if producer is not None:
+            producer.join(timeout=PRODUCER_JOIN_TIMEOUT_SECONDS)
 
 
 def run_batch(req: dict[str, Any]) -> dict[str, Any]:
