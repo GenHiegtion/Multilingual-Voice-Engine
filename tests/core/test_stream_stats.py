@@ -44,5 +44,12 @@ def test_block_details_are_recorded() -> None:
     stats = StreamStats(0.0, SR)
     stats.add_block(chained=True, audio_seconds=4.321, first_piece_seconds=0.8, lead_silence_seconds=None)
     assert stats.blocks == [
-        {"chained": True, "audio_seconds": 4.32, "first_piece_seconds": 0.8, "lead_silence_seconds": None}
+        {
+            "chained": True,
+            "audio_seconds": 4.32,
+            "first_piece_seconds": 0.8,
+            "lead_silence_seconds": None,
+            "capped": False,
+            "text_chars": None,
+        }
     ]

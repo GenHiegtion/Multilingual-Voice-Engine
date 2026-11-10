@@ -159,12 +159,10 @@ def test_protected_abbreviations_and_numbers() -> None:
         "Giá bán là 3,5 triệu hoặc 1.000.000 đồng vào lúc 10:30 ngày 24.10.2026."
     )
     chunks = split_text(text, lang="vi")
-    assert len(chunks) == 2
-    assert "TP. HCM" in chunks[0].text
-    assert "3,5" in chunks[1].text
-    assert "1.000.000" in chunks[1].text
-    assert "10:30" in chunks[1].text
-    assert "24.10.2026." in chunks[1].text
+    assert not any(c.text.endswith(("TP.", "3,", "1.", "10:", "24.")) for c in chunks)
+    joined = " ".join(c.text for c in chunks)
+    for piece in ("TP. HCM", "3,5", "1.000.000", "10:30", "24.10.2026."):
+        assert piece in joined
 
     en_text = "Mr. Smith met with Dr. Watson yesterday. It was a good meeting."
     en_chunks = split_text(en_text, lang="en")
@@ -385,5 +383,34 @@ def test_only_last_chunk_is_marked_end() -> None:
         "Xin chào các bạn hôm nay thế nào. Mình khỏe lắm cảm ơn bạn nhiều. Hẹn gặp lại bạn vào ngày mai nhé.",
         lang="vi",
     )
-    assert len(chunks) == 3
-    assert [c.boundary_type for c in chunks] == ["sentence", "sentence", "end"]
+    # First block takes sentences until it reaches 3 s, the rest forms the final block
+    assert len(chunks) == 2
+    assert [c.boundary_type for c in chunks] == ["sentence", "end"]
+
+
+def test_sentences_are_grouped_into_blocks() -> None:
+    """After the first block, sentences share one block up to the 16 s limit."""
+    sentence = "Hôm nay trời rất đẹp và mình đi dạo công viên."  # ~3.3 s each
+    chunks = split_text(" ".join([sentence] * 8), lang="vi")
+    assert len(chunks) < 8
+    assert all(estimate_sec(c.text) < 16.0 for c in chunks)
+    assert sum(c.text.count("công viên.") for c in chunks) == 8
+    assert all(c.text.count("công viên.") >= 1 for c in chunks)
+    assert max(c.text.count("công viên.") for c in chunks) >= 3
+
+
+def test_short_greeting_joins_the_following_sentence() -> None:
+    """A greeting under 3 s does not form its own block, so no block boundary follows it."""
+    chunks = split_text(
+        "Xin chào các bạn! Hôm nay mình muốn kể cho mọi người nghe về một cuốn sách hay.", lang="vi"
+    )
+    assert len(chunks) == 1
+    assert chunks[0].text.startswith("Xin chào các bạn! Hôm nay")
+
+
+def test_paragraph_break_still_ends_a_block() -> None:
+    chunks = split_text(
+        "Câu thứ nhất khá là dài đấy nhé. Câu thứ hai cũng dài.\n\nĐoạn mới bắt đầu ở đây.", lang="vi"
+    )
+    assert chunks[0].boundary_type == "paragraph"
+    assert chunks[-1].text.startswith("Đoạn mới")
