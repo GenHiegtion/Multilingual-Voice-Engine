@@ -1,0 +1,56 @@
+# Baseline suite for clone quality: drift over long text, opening greeting, fast style, tags.
+# Jobs = variants x voices x cases x seeds (here 1 x 1 x 4 x 3 = 12 requests).
+
+name = "baseline"
+language = "vi"
+seeds = [11, 22, 33]
+
+# Request fields sent with every job. Variants override them.
+[defaults]
+stream = true
+timesteps = 10
+cfg_value = 2.0
+
+# Put reference clips in eval/voices/ (git-ignored). Paths are relative to this file.
+[[voices]]
+id = "anya_2"
+ref_audio = "../voices/anya_2.mp3"
+# prompt_text = "transcript of the reference clip"
+
+[[cases]]
+id = "long_story"
+note = "~40 s; second half used to drift louder and brighter with previous-block chaining"
+text = """
+Xin chào các bạn! Hôm nay mình rất vui khi được gặp lại mọi người ở đây. Các bạn biết không, tuần vừa rồi mình đã đi du lịch Đà Nẵng cùng gia đình và có rất nhiều kỷ niệm đáng nhớ. Biển ở đó đẹp lắm, nước trong xanh và cát thì trắng mịn. Buổi sáng mình dậy sớm để ngắm bình minh, cảm giác bình yên vô cùng. Rồi đến chiều, cả nhà cùng nhau đi ăn hải sản ở một quán nhỏ ven đường. Ôi trời ơi, ngon không thể tả nổi! Tiếc là chuyến đi chỉ có ba ngày thôi. Lần sau mình nhất định sẽ quay lại. Mình còn định rủ thêm mấy đứa bạn thân đi cùng cho vui nữa. Các bạn có muốn đi cùng mình không? Nếu có thì nhớ để lại lời nhắn nhé, mình sẽ gửi cho các bạn toàn bộ lịch trình chi tiết. Chúc mọi người một ngày thật vui vẻ và tràn đầy năng lượng!
+"""
+
+[[cases]]
+id = "greeting_then_body"
+note = "short opening sentence followed by a long one; checks the sound right after the greeting"
+text = """
+Xin chào các bạn! Hôm nay mình muốn kể cho mọi người nghe về một cuốn sách mà mình vừa đọc xong, một câu chuyện rất cảm động về tình bạn và lòng dũng cảm.
+"""
+
+[[cases]]
+id = "fast_style"
+note = "style instruction that used to make the voice thin and high instead of faster"
+text = """
+(speaking fast, excited) Trời ơi các bạn ơi, mình vừa trúng vé đi xem concert rồi! Mình không thể tin được luôn, đây là ban nhạc mà mình mê từ hồi cấp ba đó. Tối nay chắc mình không ngủ được mất!
+"""
+
+[[cases]]
+id = "tags"
+note = "official non-verbal tags; kept here to track tag quality even though fixing it comes later"
+text = """
+Hôm qua mình bị lạc đường suốt hai tiếng đồng hồ. [sigh] Mệt thật sự. Nhưng mà cuối cùng lại tìm được một quán cà phê siêu dễ thương. [laughing] Đúng là trong cái rủi có cái may!
+"""
+
+# One variant = one set of request overrides, optionally on another endpoint.
+# The handler rejects unknown fields, so new knobs need handler support first.
+[[variants]]
+id = "current"
+
+# [[variants]]
+# id = "staging"
+# endpoint_id = "your-staging-endpoint-id"
+# params = { timesteps = 10 }

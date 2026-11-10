@@ -23,3 +23,9 @@ models/
 # Logs
 *.log
 .DS_Store
+
+# Eval harness outputs and local reference clips
+eval/runs/
+eval/voices/*
+!eval/voices/.gitkeep
+eval/.env
