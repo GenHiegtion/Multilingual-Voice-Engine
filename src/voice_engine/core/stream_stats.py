@@ -35,6 +35,8 @@ class StreamStats:
         audio_seconds: float,
         first_piece_seconds: float | None,
         lead_silence_seconds: float | None,
+        capped: bool = False,
+        text_chars: int | None = None,
     ) -> None:
         """Record per-block generation details."""
         self.blocks.append(
@@ -45,6 +47,8 @@ class StreamStats:
                 "lead_silence_seconds": None
                 if lead_silence_seconds is None
                 else round(lead_silence_seconds, 2),
+                "capped": capped,
+                "text_chars": text_chars,
             }
         )
 

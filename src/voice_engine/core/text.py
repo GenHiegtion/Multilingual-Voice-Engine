@@ -232,7 +232,7 @@ class StreamingChunker:
         lang: str = "auto",
         default_style: str | None = None,
         block_target_sec: tuple[float, float] = (10.0, 16.0),
-        first_block_min_sec: float = 1.2,
+        first_block_min_sec: float = 3.0,
         short_sentence_sec: float = 1.2,
         keep_unknown_tags: bool = False,
     ) -> None:
@@ -533,26 +533,25 @@ class StreamingChunker:
             commit_idx = -1
             block_style = self._accumulated_sentences[0][2]
 
+            max_target = self.block_target_sec[1]
+
             for idx, (sent_text, b_type, s_style) in enumerate(self._accumulated_sentences):
                 if idx > 0 and s_style != block_style:
                     commit_idx = idx
                     break
 
-                sent_sec = estimate_sec(sent_text)
-                new_total = total_sec + sent_sec
-
-                if self._is_first_block:
-                    if new_total >= self.first_block_min_sec or b_type == "paragraph":
-                        commit_idx = idx + 1
-                        break
-                else:
-                    max_target = self.block_target_sec[1]
-                    if new_total >= max_target:
-                        commit_idx = 1 if idx == 0 else idx
-                        break
-                    elif b_type == "paragraph":
-                        commit_idx = idx + 1
-                        break
+                new_total = total_sec + estimate_sec(sent_text)
+                if idx > 0 and new_total >= max_target:
+                    # Adding this sentence would overflow the block: commit what came before
+                    commit_idx = idx
+                    break
+                if (
+                    (self._is_first_block and new_total >= self.first_block_min_sec)
+                    or b_type == "paragraph"
+                    or new_total >= max_target
+                ):
+                    commit_idx = idx + 1
+                    break
 
                 total_sec = new_total
 
@@ -565,21 +564,22 @@ class StreamingChunker:
             to_commit = self._accumulated_sentences[:commit_idx]
             self._accumulated_sentences = self._accumulated_sentences[commit_idx:]
 
-            for commit_pos, (text_part, b_type, part_style) in enumerate(to_commit):
-                split_parts = self._split_long_sentence_if_needed(text_part, original_b_type=b_type)
-                is_last_commit = commit_pos == len(to_commit) - 1
-                for p_idx, (part, part_b_type) in enumerate(split_parts):
-                    is_last_in_split = p_idx == len(split_parts) - 1
-                    is_final_chunk = (
-                        is_flush and not self._accumulated_sentences and is_last_commit and is_last_in_split
-                    )
-                    b: Literal["soft", "sentence", "paragraph", "end"] = (
-                        "end" if is_final_chunk else part_b_type
-                    )
-                    chunk = Chunk(text=part, style=part_style, boundary_type=b)
-                    chunks.append(chunk)
-                    self._last_emitted_chunk = chunk
-                    self._is_first_block = False
+            # The committed sentences form one block: one model call keeps prosody continuous
+            # across sentences instead of restarting the voice at every full stop. A lone
+            # sentence longer than the block limit is still split at soft punctuation.
+            block_text = " ".join(text_part for text_part, _, _ in to_commit)
+            block_b_type = to_commit[-1][1]
+            block_style_out = to_commit[0][2]
+            split_parts = self._split_long_sentence_if_needed(block_text, original_b_type=block_b_type)
+            for p_idx, (part, part_b_type) in enumerate(split_parts):
+                is_final_chunk = (
+                    is_flush and not self._accumulated_sentences and p_idx == len(split_parts) - 1
+                )
+                b: Literal["soft", "sentence", "paragraph", "end"] = "end" if is_final_chunk else part_b_type
+                chunk = Chunk(text=part, style=block_style_out, boundary_type=b)
+                chunks.append(chunk)
+                self._last_emitted_chunk = chunk
+                self._is_first_block = False
 
         return chunks
 

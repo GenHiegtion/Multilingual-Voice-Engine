@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from functools import lru_cache
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -102,6 +102,13 @@ class Settings(BaseSettings):
         description=(
             "Voice Cloning: condition each text block on the previous block's audio "
             "to keep voice character consistent across blocks"
+        ),
+    )
+    clone_chain_mode: Literal["anchor", "previous"] = Field(
+        default="anchor",
+        description=(
+            "Voice Cloning chain context: 'anchor' continues every block from one fixed healthy "
+            "block (no drift over long texts); 'previous' continues from the block before"
         ),
     )
     max_audio_seconds: int = Field(

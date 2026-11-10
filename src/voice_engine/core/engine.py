@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import threading
 import time
 from collections.abc import Iterator
@@ -36,11 +37,25 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("voice_engine.core.engine")
 
-# Minimum duration of the previous block to be used as continuation context.
-CHAIN_MIN_SECONDS = 1.0
-# A previous block longer than this multiple of its estimated duration is treated as a
-# runaway generation (repetition loop, garbage) and is not used as context.
+# Chain modes for Voice Cloning context between blocks:
+#   "anchor"   - every block continues from one fixed, healthy block of the same style. Context
+#                never changes, so the voice cannot drift block after block.
+#   "previous" - every block continues from the block right before it (older behaviour; small
+#                deviations accumulate, louder and brighter towards the end of long texts).
+ChainMode = Literal["anchor", "previous"]
+CHAIN_MODES: tuple[str, ...] = ("anchor", "previous")
+# Minimum duration of a block used as context: the anchor needs enough audio to carry the voice.
+ANCHOR_MIN_SECONDS = 2.5
+CHAIN_MIN_SECONDS = 1.0  # "previous" mode
+# A block longer than this multiple of its estimated duration is treated as a runaway
+# generation (repetition loop, garbage) and is never used as context.
 CHAIN_MAX_DURATION_RATIO = 1.5
+# Hard cap on generated length per block: a multiple of the text estimate, with a floor so short
+# texts and tags still have room. Normal speech uses well under 1.2x the estimate; runaway blocks
+# measured 2.5x to 6x. The model's own cap is far looser (about 6 patches per text token).
+RUNAWAY_DURATION_RATIO = 2.0
+RUNAWAY_MIN_SECONDS = 3.0
+PATCH_SECONDS = 0.16  # one VoxCPM2 latent patch
 # Amplitude above which generated audio counts as speech when measuring leading silence.
 SPEECH_AMPLITUDE = 0.005
 
@@ -55,8 +70,50 @@ class _BlockTrace:
     feats: list[Any] = field(default_factory=list)
     samples: int = 0
     chained: bool = False
+    capped: bool = False
     first_piece_sec: float | None = None
     lead_samples: int | None = None
+
+    def max_patches(self) -> int:
+        """Generation cap for this block, in latent patches."""
+        return math.ceil(max(self.expected_sec * RUNAWAY_DURATION_RATIO, RUNAWAY_MIN_SECONDS) / PATCH_SECONDS)
+
+    def healthy(self, sample_rate: int, min_seconds: float) -> bool:
+        """Long enough to carry the voice, not a runaway, and not cut off by the cap."""
+        sec = self.samples / max(sample_rate, 1)
+        return not self.capped and min_seconds <= sec <= CHAIN_MAX_DURATION_RATIO * self.expected_sec
+
+
+class _ChainState:
+    """Chooses the continuation context of each block within one synthesis request."""
+
+    def __init__(self, mode: str, sample_rate: int) -> None:
+        if mode not in CHAIN_MODES:
+            raise ValueError(f"Unknown chain mode '{mode}'. Expected one of {CHAIN_MODES}")
+        self.mode = mode
+        self.sample_rate = sample_rate
+        self.prev: _BlockTrace | None = None
+        self.anchors: dict[str | None, _BlockTrace] = {}
+
+    def context_for(self, style: str | None) -> _BlockTrace | None:
+        """Finished block to continue from, or None to start from the reference alone."""
+        if self.mode == "previous":
+            prev = self.prev
+            if prev is not None and prev.style == style and prev.healthy(self.sample_rate, CHAIN_MIN_SECONDS):
+                return prev
+            return None
+        return self.anchors.get(style)
+
+    def record(self, trace: _BlockTrace) -> None:
+        """Register a finished block; the first healthy unchained block of a style is its anchor."""
+        self.prev = trace
+        if (
+            self.mode == "anchor"
+            and trace.style not in self.anchors
+            and not trace.chained
+            and trace.healthy(self.sample_rate, ANCHOR_MIN_SECONDS)
+        ):
+            self.anchors[trace.style] = trace
 
 
 __all__ = [
@@ -246,18 +303,21 @@ class VoiceEngine:
             return f"({chunk.style}){chunk.text}"
         return chunk.text
 
+    def _resolve_chain(self, chain_context: bool | None, chain_mode: str | None) -> tuple[bool, str]:
+        enabled = self.config.clone_chain_context if chain_context is None else chain_context
+        return enabled, chain_mode or self.config.clone_chain_mode
+
     def _prepare_block(
         self,
         base_cache: dict[str, Any] | None,
-        prev: _BlockTrace | None,
+        chain: _ChainState | None,
         chunk: Chunk,
         clone_mode: str,
-        chain_context: bool | None,
     ) -> tuple[str, dict[str, Any] | None, _BlockTrace]:
         """Return ``(text to synthesize, prompt cache, trace to fill)`` for ``chunk``.
 
-        Chaining applies only to Voice Cloning (reference-mode cache) when the style is
-        unchanged and the previous block looks healthy; otherwise the block is independent.
+        Chaining applies only to Voice Cloning (reference-mode cache) when ``chain`` offers a
+        healthy context block of the same style; otherwise the block is independent.
 
         VoxCPM reads ``prompt_text + target_text`` as one string and expects the ``(style)``
         instruction at the very start. When chained, the instruction therefore moves into
@@ -268,19 +328,29 @@ class VoiceEngine:
         trace_text = styled if not styled or is_cjk(styled[-1]) else f"{styled} "
         trace = _BlockTrace(text=trace_text, style=chunk.style, expected_sec=estimate_sec(chunk.text))
 
-        enabled = self.config.clone_chain_context if chain_context is None else chain_context
-        if not enabled or base_cache is None or prev is None or prev.style != chunk.style:
+        context = chain.context_for(chunk.style) if chain is not None and base_cache is not None else None
+        if context is None:
             return styled, base_cache, trace
 
-        prev_sec = prev.samples / max(self.sample_rate, 1)
-        if prev_sec < CHAIN_MIN_SECONDS or prev_sec > CHAIN_MAX_DURATION_RATIO * prev.expected_sec:
-            return styled, base_cache, trace
-
-        chained = build_chained_cache(base_cache, prev.text, prev.feats)
+        chained = build_chained_cache(base_cache, context.text, context.feats)
         if chained is None:
             return styled, base_cache, trace
         trace.chained = True
         return chunk.text, chained, trace
+
+    def _finish_block(self, trace: _BlockTrace, chain: _ChainState | None) -> None:
+        """Flag blocks stopped by the length cap and hand the block to the chain state."""
+        cap_sec = trace.max_patches() * PATCH_SECONDS
+        if trace.samples / max(self.sample_rate, 1) >= cap_sec - PATCH_SECONDS:
+            trace.capped = True
+            log.warning(
+                "Block hit the length cap (%.1fs for ~%.1fs of text), likely a runaway generation: %.60s",
+                cap_sec,
+                trace.expected_sec,
+                trace.text,
+            )
+        if chain is not None:
+            chain.record(trace)
 
     def synthesize(
         self,
@@ -299,6 +369,7 @@ class VoiceEngine:
         output_sample_rate: int | None = None,
         return_metrics: bool = False,
         chain_context: bool | None = None,
+        chain_mode: ChainMode | None = None,
     ) -> np.ndarray | tuple[np.ndarray, dict[str, Any]]:
         """Synchronously synthesize speech from text using unified sentence chunking."""
         self._ensure_loaded()
@@ -342,20 +413,21 @@ class VoiceEngine:
             speed,
         )
 
+        chain_enabled, mode = self._resolve_chain(chain_context, chain_mode)
+        chain = _ChainState(mode, self.sample_rate) if chain_enabled else None
+
         def _synthesize_all_blocks() -> np.ndarray:
             nonlocal first_chunk_time, last_chunk_time, chunk_count, chunk_duration
 
-            prev_trace: _BlockTrace | None = None
             for chunk in chunks:
                 # Re-seed per block so every block draws the same noise regardless of prior blocks
                 self._apply_seed(seed)
-                block_text, block_cache, trace = self._prepare_block(
-                    prompt_cache, prev_trace, chunk, clone_mode, chain_context
-                )
+                block_text, block_cache, trace = self._prepare_block(prompt_cache, chain, chunk, clone_mode)
 
                 gen_kwargs: dict[str, Any] = {
                     "cfg_value": cfg_value,
                     "inference_timesteps": timesteps,
+                    "max_len": trace.max_patches(),
                 }
                 if block_cache is not None:
                     gen_kwargs["prompt_cache"] = block_cache
@@ -384,7 +456,7 @@ class VoiceEngine:
                     block_pieces.append(arr)
                     trace.samples += len(arr)
 
-                prev_trace = trace
+                self._finish_block(trace, chain)
                 if block_pieces:
                     block_audio = np.concatenate(block_pieces, axis=-1)
                 else:
@@ -464,6 +536,7 @@ class VoiceEngine:
         cancel_event: threading.Event | None = None,
         chunk_size: int = 4800,
         chain_context: bool | None = None,
+        chain_mode: ChainMode | None = None,
     ) -> Iterator[bytes]:
         """Yield raw PCM audio bytes (int16, mono) with 2-tier tag-aware chunking."""
         self._ensure_loaded()
@@ -501,6 +574,8 @@ class VoiceEngine:
         max_sec = float(self.config.max_audio_seconds)
         out_rate = output_sample_rate or self.sample_rate
         stats = StreamStats(start_time, out_rate)
+        chain_enabled, mode = self._resolve_chain(chain_context, chain_mode)
+        chain = _ChainState(mode, self.sample_rate) if chain_enabled else None
 
         def _publish_metrics() -> None:
             elapsed = time.perf_counter() - start_time
@@ -514,9 +589,8 @@ class VoiceEngine:
                 "sample_rate": out_rate,
                 "text_length": len(text),
                 "language": norm_lang,
-                "chain_context": (
-                    self.config.clone_chain_context if chain_context is None else chain_context
-                ),
+                "chain_context": chain_enabled,
+                "chain_mode": mode,
                 **stats.summary(),
                 "blocks": stats.blocks,
             }
@@ -529,7 +603,6 @@ class VoiceEngine:
             timesteps,
         )
 
-        prev_trace: _BlockTrace | None = None
         for chunk in chunks:
             if cancel_event is not None and cancel_event.is_set():
                 log.info("Streaming synthesis cancelled before block generation.")
@@ -547,13 +620,12 @@ class VoiceEngine:
                 break
             accumulated_est_sec += chunk_est
 
-            block_text, block_cache, trace = self._prepare_block(
-                prompt_cache, prev_trace, chunk, clone_mode, chain_context
-            )
+            block_text, block_cache, trace = self._prepare_block(prompt_cache, chain, chunk, clone_mode)
 
             gen_kwargs: dict[str, Any] = {
                 "cfg_value": cfg_value,
                 "inference_timesteps": timesteps,
+                "max_len": trace.max_patches(),
             }
             if block_cache is not None:
                 gen_kwargs["prompt_cache"] = block_cache
@@ -606,9 +678,11 @@ class VoiceEngine:
             finally:
                 gen.close()
 
-            prev_trace = trace
+            self._finish_block(trace, chain)
             stats.add_block(
                 chained=trace.chained,
+                capped=trace.capped,
+                text_chars=len(chunk.text),
                 audio_seconds=trace.samples / max(self.sample_rate, 1),
                 first_piece_seconds=trace.first_piece_sec,
                 lead_silence_seconds=None

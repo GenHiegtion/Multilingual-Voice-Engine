@@ -55,8 +55,9 @@ Voice-Engine includes a 2-stage chunking and audio stitching pipeline (`Streamin
 - **Format**: Raw PCM 16-bit signed, Little-Endian, Mono (`audio/pcm`).
 - **Sample Rate**: Dynamically read from the model (`model.tts_model.sample_rate`, default 48,000 Hz). Stateful on-the-fly resampling supported via `output_sample_rate`.
 - **Latency & Chunking Profile**:
-  - **Early First Chunk**: First sentence chunk is committed early at cumulative duration ≥ **1.2s** to guarantee Time-to-First-Sound (TTFS) < 1.5s on warm workers.
-  - **Subsequent Blocks**: Grouped into **10–16s** blocks for optimal voice cadence and diffusion continuity.
+  - **First Block**: Committed once the sentences reach an estimated **3s**, so a short greeting is never a block of its own. Audio still streams patch by patch within a block, so a longer first block does not delay the first sound.
+  - **Subsequent Blocks**: Consecutive sentences of the same style are merged into one block of up to **16s** (one model call), ending early at a paragraph break or style change.
+  - **Runaway Guard**: Each block's generation is capped at 2× its estimated duration (minimum 3s); a block that hits the cap is logged and reported as `capped` in streaming metrics.
   - **Acoustic Padding & Smoothing**: 20–30ms silence boundary padding, 200ms tail buffer, 5–10ms micro-fade transitions, and configurable pauses (soft: 100ms, sentence: 200ms, paragraph: 350ms, end: 0ms).
 
 ## 📂 Project Architecture
@@ -304,7 +305,8 @@ This script automatically:
 | `DEVICE` | `auto` | Execution device priority: `auto` (CUDA -> MPS -> CPU), `cuda`, `mps`, or `cpu` |
 | `LOAD_DENOISER` | `false` | Enable post-processing denoiser module |
 | `RECORD_SESSIONS` | `true` | Save audio output and metadata to disk (set `false` on production) |
-| `CLONE_CHAIN_CONTEXT` | `true` | Voice Cloning: continue each text block from the previous block\'s audio for consistent voice across sentences |
+| `CLONE_CHAIN_CONTEXT` | `true` | Voice Cloning: continue text blocks from earlier generated audio for consistent voice across blocks |
+| `CLONE_CHAIN_MODE` | `anchor` | `anchor`: every block continues from one fixed healthy block (≥2.5s) of the same style, so the voice does not drift over long texts. `previous`: continue from the block before (older behaviour) |
 | `MAX_AUDIO_SECONDS` | `300` | Maximum audio duration threshold |
 | `OUTPUT_DIR` | `./outputs` | Directory for saving audio records and outputs |
 | `REQUEST_TIMEOUT` | `120.0` | API request timeout threshold in seconds |
