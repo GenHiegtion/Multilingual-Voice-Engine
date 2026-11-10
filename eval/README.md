@@ -28,8 +28,8 @@ uv run python -m eval run eval/suites/baseline.toml --out eval/runs/baseline --c
 # Compare runs (e.g. before and after an engine change deployed to the same endpoint)
 uv run python -m eval report eval/runs/baseline eval/runs/anchor -o eval/runs/compare.html
 
-# Metrics for WAVs produced elsewhere (e.g. Tipsy-Interaction/output)
-uv run python -m eval analyze ../Tipsy-Interaction/output/*.wav --no-pitch
+# Metrics for existing WAV files, e.g. audio saved by another client
+uv run python -m eval analyze path/to/*.wav --no-pitch
 ```
 
 ## Suites
