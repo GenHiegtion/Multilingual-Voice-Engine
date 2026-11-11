@@ -28,6 +28,7 @@ from voice_engine.core.audio_joiner import AudioJoinerStream, join_blocks
 from voice_engine.core.config import Settings, get_settings, resolve_model_path, validate_language
 from voice_engine.core.device import resolve_device, resolve_optimize, safe_inference
 from voice_engine.core.exceptions import AudioTooLongError, WarmupError
+from voice_engine.core.runtime_info import collect_runtime_info
 from voice_engine.core.stream_stats import StreamStats
 from voice_engine.core.text import Chunk, estimate_sec, is_cjk, split_text
 from voice_engine.core.voxcpm_adapter import VoxCPMAdapter, build_chained_cache
@@ -149,6 +150,8 @@ class VoiceEngine:
         self._adapter: VoxCPMAdapter | None = None
         self._sample_rate: int = DEFAULT_SAMPLE_RATE
         self.last_metrics: dict[str, Any] = {}
+        # Hardware, versions and compile state, filled in by load_model()
+        self.runtime_info: dict[str, Any] = {}
 
     @classmethod
     def from_config(cls, config: Settings | None = None) -> VoiceEngine:
@@ -241,6 +244,14 @@ class VoiceEngine:
 
         self._adapter = VoxCPMAdapter(self._voxcpm, cache_capacity=16)
         log.info("VoxCPM model successfully loaded from %s.", model_path)
+        self._record_runtime_info()
+
+    def _record_runtime_info(self) -> None:
+        tts_model = getattr(self._voxcpm, "tts_model", None)
+        self.runtime_info = collect_runtime_info(self._device, self._optimize, tts_model)
+        log.info("Runtime: %s", self.runtime_info)
+        if self._optimize and self.runtime_info["compile_active"] is False:
+            log.warning("torch.compile was requested but is not active; the model runs uncompiled")
 
     def _ensure_loaded(self) -> None:
         if self._voxcpm is None:
@@ -509,6 +520,7 @@ class VoiceEngine:
             "text_length": len(text),
             "language": norm_lang,
             "speed": round(float(speed), 2),
+            "runtime": self.runtime_info,
         }
 
         interval_msg = f", inter-chunk: avg {avg_chunk_interval:.3f}s" if chunk_count > 1 else ""
@@ -605,6 +617,7 @@ class VoiceEngine:
                 "chain_mode": mode,
                 **stats.summary(),
                 "blocks": stats.blocks,
+                "runtime": self.runtime_info,
             }
 
         log.info(

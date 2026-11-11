@@ -80,6 +80,7 @@ voice-engine/
 │       │   ├── audio.py        # Audio formatting, PCM/WAV conversion & time-stretch
 │       │   ├── exceptions.py   # Error hierarchy
 │       │   ├── logging.py      # Centralized logging configuration
+│       │   ├── runtime_info.py # GPU, driver, library versions & compile state in metrics
 │       │   └── recorder.py     # Session recording & metadata persistence
 │       ├── serving/            # Platform-neutral Voice Cloning service for deployment workers
 │       │   ├── request.py      # Request validation & error codes
