@@ -81,6 +81,13 @@ voice-engine/
 │       │   ├── exceptions.py   # Error hierarchy
 │       │   ├── logging.py      # Centralized logging configuration
 │       │   └── recorder.py     # Session recording & metadata persistence
+│       ├── serving/            # Platform-neutral Voice Cloning service for deployment workers
+│       │   ├── request.py      # Request validation & error codes
+│       │   ├── ref_audio.py    # Reference clip normalization (ffmpeg) & LRU cache
+│       │   ├── pcm_stream.py   # PCM16 encoding & background generation thread
+│       │   ├── gpu.py          # CUDA OOM detection & recovery
+│       │   ├── messages.py     # Typed stream messages (meta/audio/done/error) & whole-file result
+│       │   └── service.py      # CloneService: stream & whole-file flows
 │       ├── cli/                # Command-Line Interface
 │       │   ├── __init__.py
 │       │   └── main.py         # Typer CLI application

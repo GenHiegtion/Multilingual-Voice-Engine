@@ -79,6 +79,13 @@ General rule: **the project root only holds project-level configuration files** 
 - A small project (fewer than ~5 logic files) → `core/` and `io/` can be merged into one flat directory, but still keep `tests/`, `scripts/`, and `docker/` separate if those file types exist.
 - Don't create `docker/` or `.github/workflows/` if the project doesn't use Docker or doesn't have CI — never create empty directories.
 
+## This project: branches and deployment code
+
+- `main` holds the platform-neutral system: the `voice_engine` package (engine, CLI, API, UI, and `serving/`, the Voice Cloning service shared by deployments) and the `eval/` harness.
+- Each deployment target lives on its own long-lived branch (`deploy/runpod-serverless`, `deploy/modal`). Those branches add only the platform adapter, image/build files, CI workflow and deployment docs; they regularly merge `main` and are never merged back into it.
+- Logic that more than one deployment needs belongs on `main` (usually in `voice_engine/serving/`), never copied between deploy branches. Code that imports a platform SDK (`runpod`, `modal`) belongs on that platform's branch only. Client code for calling a deployment, such as an `eval/backends/<platform>.py`, is plain HTTP and may live on `main`.
+- The repository is self-contained: committed files never refer to other local projects or private paths.
+
 ## When asked to add a feature/module to an existing project
 
 1. Determine which responsibility group the new code belongs to (`core`, `io`, `config`, etc.) before creating any file.
