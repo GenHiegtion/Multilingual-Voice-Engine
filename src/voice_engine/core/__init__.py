@@ -32,6 +32,7 @@ from voice_engine.core.exceptions import (
     MPSRuntimeError,
     UnsupportedLanguageError,
     VoiceEngineError,
+    WarmupError,
 )
 from voice_engine.core.logging import setup_logging
 from voice_engine.core.text import (
@@ -64,6 +65,7 @@ __all__ = [
     "InferenceTimeoutError",
     "MPSRuntimeError",
     "ModelNotFoundError",
+    "WarmupError",
     "PromptCacheLRU",
     "VoxCPMAdapter",
     "Chunk",

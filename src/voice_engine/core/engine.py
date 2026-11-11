@@ -27,7 +27,7 @@ from voice_engine.core.audio import (
 from voice_engine.core.audio_joiner import AudioJoinerStream, join_blocks
 from voice_engine.core.config import Settings, get_settings, resolve_model_path, validate_language
 from voice_engine.core.device import resolve_device, resolve_optimize, safe_inference
-from voice_engine.core.exceptions import AudioTooLongError
+from voice_engine.core.exceptions import AudioTooLongError, WarmupError
 from voice_engine.core.stream_stats import StreamStats
 from voice_engine.core.text import Chunk, estimate_sec, is_cjk, split_text
 from voice_engine.core.voxcpm_adapter import VoxCPMAdapter, build_chained_cache
@@ -58,6 +58,11 @@ RUNAWAY_MIN_SECONDS = 3.0
 PATCH_SECONDS = 0.16  # one VoxCPM2 latent patch
 # Amplitude above which generated audio counts as speech when measuring leading silence.
 SPEECH_AMPLITUDE = 0.005
+
+# Short, cheap synthesis that compiles kernels and allocates buffers before the first request
+WARMUP_TEXT = "Hello world."
+WARMUP_TIMESTEPS = 5
+WARMUP_CFG_VALUE = 1.5
 
 
 @dataclass
@@ -271,20 +276,27 @@ class VoiceEngine:
         return f"({desc}){stripped_text}"
 
     def warmup(self) -> None:
-        """Pre-warm the model with a brief synthesis to compile shaders and allocate caches."""
+        """Pre-warm the model with a brief synthesis to compile shaders and allocate caches.
+
+        Raises:
+            WarmupError: If the synthesis fails or yields no audio. The caller decides whether
+                that is fatal (a deployment worker should exit) or not (a local server).
+        """
         self._ensure_loaded()
         log.info("Warming up VoxCPM engine (compiling shaders and initializing buffers)...")
         start = time.perf_counter()
         try:
-            _ = self.synthesize(
-                text="Hello world.",
+            audio = self.synthesize(
+                text=WARMUP_TEXT,
                 language="en",
-                timesteps=5,
-                cfg_value=1.5,
+                timesteps=WARMUP_TIMESTEPS,
+                cfg_value=WARMUP_CFG_VALUE,
             )
-            log.info("VoxCPM engine warm-up completed in %.2fs.", time.perf_counter() - start)
         except Exception as exc:
-            log.warning("VoxCPM warm-up encountered an error: %s (non-fatal, continuing)", exc)
+            raise WarmupError(f"Warm-up synthesis failed on device '{self._device}': {exc}") from exc
+        if len(audio) == 0:
+            raise WarmupError(f"Warm-up synthesis on device '{self._device}' produced no audio")
+        log.info("VoxCPM engine warm-up completed in %.2fs.", time.perf_counter() - start)
 
     def _apply_seed(self, seed: int | None) -> None:
         """Set random seeds across torch devices for reproducible synthesis."""
