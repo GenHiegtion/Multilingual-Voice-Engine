@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -22,7 +23,7 @@ from voice_engine.core.device import (
     safe_inference,
 )
 from voice_engine.core.engine import VoiceEngine
-from voice_engine.core.exceptions import AudioTooLongError, UnsupportedLanguageError
+from voice_engine.core.exceptions import AudioTooLongError, UnsupportedLanguageError, WarmupError
 
 
 def test_resolve_device_priority():
@@ -229,6 +230,26 @@ def test_voice_engine_warmup(test_engine: VoiceEngine):
     test_engine.warmup()
     assert hasattr(test_engine, "last_metrics")
     assert "total_time_seconds" in test_engine.last_metrics
+
+
+def test_warmup_synthesis_failure_raises_warmup_error(
+    test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_synthesize(**kwargs: Any) -> np.ndarray:
+        raise RuntimeError("CUDA error: no kernel image is available")
+
+    monkeypatch.setattr(test_engine, "synthesize", broken_synthesize)
+    with pytest.raises(WarmupError, match="no kernel image") as exc_info:
+        test_engine.warmup()
+    assert isinstance(exc_info.value.__cause__, RuntimeError)
+
+
+def test_warmup_empty_audio_raises_warmup_error(
+    test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(test_engine, "synthesize", lambda **kwargs: np.empty((0,), dtype=np.float32))
+    with pytest.raises(WarmupError, match="no audio"):
+        test_engine.warmup()
 
 
 def test_clone_mode_controllable_vs_hifi(test_engine: VoiceEngine, monkeypatch: pytest.MonkeyPatch):
