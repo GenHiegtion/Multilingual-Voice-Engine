@@ -119,6 +119,18 @@ class Settings(BaseSettings):
         default=120.0,
         description="Inference timeout threshold in seconds for API synthesis requests",
     )
+    max_text_chars_stream: int = Field(
+        default=1500,
+        description="Voice Cloning service: maximum text length for a streaming request",
+    )
+    max_text_chars_batch: int = Field(
+        default=500,
+        description="Voice Cloning service: maximum text length for a whole-file request",
+    )
+    ref_cache_max: int = Field(
+        default=32,
+        description="Voice Cloning service: normalized reference clips kept on disk (LRU)",
+    )
     output_dir: Path = Field(
         default=Path("./outputs"),
         description="Directory for saving output audio files",
