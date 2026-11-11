@@ -10,9 +10,10 @@ Use this workflow whenever the user asks to add a new module, feature, or file t
 ## Steps
 
 1. **Clarify responsibility.** Before creating any file, determine which responsibility group the new code belongs to: `core` (business logic), `io` (external I/O — file/DB/API/queue), `config` (settings/config loading), or something else specific to this project's existing layout. If it's ambiguous, ask the user in one short question rather than guessing.
-2. **Check the existing structure first.** Look at how the project is currently organized (it may already deviate from the `python-project-structure` skill if it was generated earlier by a different model). Follow the project's existing conventions for where things go, don't impose a new structure on top of an existing one without being asked.
+2. **Check the existing structure first.** Look at how the project is currently organized (it may already deviate from the `project-structure` skill if it was generated earlier by a different model). Follow the project's existing conventions for where things go, don't impose a new structure on top of an existing one without being asked.
 3. **Create the file in the right place**, following:
-   - the project's `python-project-structure` skill (directory layout, naming conventions),
+   - the `project-structure` skill (directory layout, naming conventions),
+   - the `api-service-design` skill, if the module adds or changes an endpoint or a request/response contract,
    - the `coding-style-lint` rule (type hints, docstrings, formatting),
    - the `error-handling-logging` rule (logging, exception handling),
    - the `secrets-security` rule (no hard-coded secrets).

@@ -5,7 +5,12 @@ description: REST API/service design standard for Python projects — endpoint c
 
 # API / Service Design
 
-Applies only to projects that expose a service/API (e.g. via FastAPI, Flask). Skip this skill for pure scripts/libraries with no HTTP layer.
+Applies only to projects that expose a service/API (e.g. via FastAPI, Flask, or a serverless worker). Skip this skill for pure scripts/libraries with no request/response layer.
+
+## Established contracts come first
+
+- When an endpoint deliberately mirrors an external API (e.g. the OpenAI-compatible `POST /v1/audio/speech`) or a contract that existing clients already depend on (the Voice Cloning request/stream messages in `voice_engine.serving`), keep that contract exactly: paths, field names, error codes. The conventions below apply to new endpoints and new fields, not as a reason to break existing callers.
+- Changing such a contract is a breaking change: call it out explicitly and update every deployment adapter and the eval backends together.
 
 ## Endpoint conventions
 
@@ -22,7 +27,7 @@ Applies only to projects that expose a service/API (e.g. via FastAPI, Flask). Sk
   { "data": { ... }, "error": null }
   ```
   or a plain resource body with errors handled separately (see below). Don't mix styles between endpoints in the same service.
-- Define response schemas as explicit models (e.g. Pydantic models in FastAPI) rather than returning raw dicts — this documents the contract and catches shape mistakes at the boundary.
+- Define response schemas as explicit models (e.g. Pydantic models in FastAPI) rather than returning raw dicts — this documents the contract and catches shape mistakes at the boundary. For a transport-neutral contract that is not served directly by FastAPI (e.g. stream messages passed to a serverless SDK), a `TypedDict` or dataclass per message type serves the same purpose.
 - Use consistent field naming (`snake_case` for JSON keys unless the project has an established `camelCase` convention for its API — pick one, don't mix).
 - Paginated list endpoints return a consistent shape, e.g. `{ "items": [...], "total": N, "page": N, "page_size": N }`, not a bare array (a bare array can't carry pagination metadata later without breaking clients).
 
@@ -36,3 +41,10 @@ Applies only to projects that expose a service/API (e.g. via FastAPI, Flask). Sk
 - Never leak internal details in error responses sent to clients (stack traces, internal file paths, raw exception messages from a DB driver). Log the full detail server-side (see the error-handling-logging rule) and return a safe, generic message to the client.
 - Validate input at the boundary (request schema validation) rather than deep inside business logic — invalid input should fail fast with a `400`/`422` before reaching `core/` logic.
 - Centralize error-to-HTTP-status mapping (e.g. one exception handler / middleware) instead of manually building error responses in every endpoint function.
+
+## Streaming responses
+
+- Validate the request and do every check that can fail cheaply (input fields, decoding uploaded audio) before the first byte is sent, so those failures still get a proper `4xx` status.
+- Once the response has started, the status code can no longer change. A streamed protocol therefore needs an in-band way to end with an error (e.g. a final `{"type": "error", "error_code": ..., "message": ...}` message) and a final success message carrying summary data. This is the one accepted exception to "don't return `200` with an error payload".
+- Stop the work when the client goes away: a closed connection or a cancelled job must cancel generation and free the GPU, not run to completion.
+- Keep each streamed message bounded in size so a slow client or a backlog can't produce one huge message.
