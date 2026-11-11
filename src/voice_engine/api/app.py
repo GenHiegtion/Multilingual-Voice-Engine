@@ -54,11 +54,12 @@ def create_app(
         if not hasattr(app_instance.state, "inference_lock") or app_instance.state.inference_lock is None:
             app_instance.state.inference_lock = asyncio.Lock()
 
-        # Pre-warm model so subsequent user requests are fast and responsive
+        # Pre-warm model so subsequent user requests are fast and responsive. A failed warm-up
+        # is not fatal here: the server stays up so the error shows on the first request.
         try:
             app_instance.state.engine.warmup()
-        except Exception as exc:
-            log.warning("Server startup warmup failed: %s (non-fatal)", exc)
+        except Exception:
+            log.warning("Server startup warmup failed (non-fatal, serving anyway)", exc_info=True)
 
         yield
         log.info("Shutting down Voice-Engine API server.")

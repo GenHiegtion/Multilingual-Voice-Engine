@@ -25,3 +25,7 @@ class MPSRuntimeError(VoiceEngineError, RuntimeError):
 
 class ModelNotFoundError(VoiceEngineError, FileNotFoundError):
     """Raised when specified local model path does not exist."""
+
+
+class WarmupError(VoiceEngineError, RuntimeError):
+    """Raised when the warm-up synthesis fails or produces no audio after the model loaded."""

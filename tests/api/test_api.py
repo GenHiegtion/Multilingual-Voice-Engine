@@ -9,8 +9,10 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
+from voice_engine.api.app import create_app
 from voice_engine.core.config import Settings
 from voice_engine.core.engine import VoiceEngine
+from voice_engine.core.exceptions import WarmupError
 
 
 def test_health_endpoint(api_client: TestClient):
@@ -21,6 +23,17 @@ def test_health_endpoint(api_client: TestClient):
     assert data["status"] == "healthy"
     assert "supported_languages" in data
     assert "vi" in data["supported_languages"]
+
+
+def test_failed_warmup_does_not_stop_server_startup(
+    test_engine: VoiceEngine, test_settings: Settings
+) -> None:
+    def broken_warmup() -> None:
+        raise WarmupError("Warm-up synthesis failed")
+
+    test_engine.warmup = broken_warmup  # type: ignore[method-assign]
+    with TestClient(create_app(engine=test_engine, config=test_settings)) as client:
+        assert client.get("/health").status_code == 200
 
 
 def test_list_models_endpoint(api_client: TestClient):
