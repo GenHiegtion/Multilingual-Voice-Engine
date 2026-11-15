@@ -35,8 +35,10 @@ def build_settings_tab(cfg: Settings, engine: VoiceEngine) -> None:
             - **Max Audio Limit:** `{cfg.max_audio_seconds}s`
             - **Request Timeout:** `{cfg.request_timeout}s`
 
-            ### 🌐 Supported Languages (8 + auto)
-            `auto` (Auto Detect / Multilingual), `vi` (Vietnamese), `en` (English),
+            ### 🌐 Languages
+            The model detects the language from the text and supports 30 languages.
+            The language setting only selects the sentence-splitting rules:
+            `auto` (all rules combined, any language), `vi` (Vietnamese), `en` (English),
             `zh` (Chinese), `fr` (French), `es` (Spanish), `pt` (Portuguese),
             `hi` (Hindi), `ar` (Arabic)
             """

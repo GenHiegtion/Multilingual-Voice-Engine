@@ -10,33 +10,36 @@
 - 🚀 **FastAPI REST Server**: Fully non-blocking and OpenAI-compatible (`/v1/audio/speech`), with support for standard WAV output and low-latency raw PCM streaming (`audio/pcm`).
 - 🎨 **Interactive Web UI**: Modern 5-tab Gradio Studio interface for synthesis, voice design, cloning, continuation, and system diagnostics.
 - 📁 **Project-Local Model Support**: Loads offline model checkpoints directly from `./models/voxcpm` inside the project root.
-- ⚡ **Device-Aware Engine**: Auto-resolves hardware priorities (`Apple Silicon MPS` ➔ `NVIDIA CUDA` ➔ `CPU`) and ensures `torch.compile` is only enabled on CUDA to prevent MPS/CPU crashes.
+- ⚡ **Device-Aware Engine**: Auto-resolves hardware priorities (`NVIDIA CUDA` ➔ `Apple Silicon MPS` ➔ `CPU`) and ensures `torch.compile` is only enabled on CUDA to prevent MPS/CPU crashes.
 - 🛡️ **Fail-Fast Error Handling**: Translates MPS runtime failures into clear error structures instead of silently degrading or causing memory overflows.
 - 🏃 **One-Command Runner**: Launch the Web UI or API server instantly using `./scripts/run.sh`.
 
 ---
 
-## 🌐 Supported Languages (8 + Auto)
+## 🌐 Languages
 
-Voice-Engine officially supports 8 major world languages plus `auto` for automatic language detection and code-switching / multilingual speech:
+Voice-Engine is multilingual by design: VoxCPM2 detects the language from the input text itself, so no language tag is needed and a single request can mix languages (code-switching).
 
-| Code | Language | Native Name | Notes |
-|:---:|---|---|---|
-| `auto` | Auto Detect / Multilingual | Tự động | Automatic language detection & mixed-language synthesis |
-| `vi` | Vietnamese | Tiếng Việt | Natural tonal inflections |
-| `en` | English | English | International pronunciation standard |
-| `zh` | Chinese | 中文 | Standard Mandarin tone and syllable handling |
-| `fr` | French | Français | Accurate liaison and phonetics |
-| `es` | Spanish | Español | Natural rhythmic cadence |
-| `pt` | Portuguese | Português | Clear Iberian/Brazilian inflection |
-| `hi` | Hindi | हिन्दी | High quality Devanagari script support |
-| `ar` | Arabic | العربية | Accurate handling of emphatic consonants and RTL text |
+According to the [VoxCPM2 model card](https://huggingface.co/openbmb/VoxCPM2), the model supports **30 languages**:
+
+> Arabic, Burmese, Chinese, Danish, Dutch, English, Finnish, French, German, Greek, Hebrew, Hindi, Indonesian, Italian, Japanese, Khmer, Korean, Lao, Malay, Norwegian, Polish, Portuguese, Russian, Spanish, Swahili, Swedish, Tagalog, Thai, Turkish, Vietnamese
+
+plus Chinese dialects: 四川话, 粤语, 吴语, 东北话, 河南话, 陕西话, 山东话, 天津话, 闽南话.
+
+### The `language` parameter
+
+`language` is **not sent to the model**. It only selects the punctuation and abbreviation rules Voice-Engine uses to split text into sentences and blocks before synthesis.
+
+- **`auto`** (default): works for text in any language the model supports. It combines the sentence rules of all languages listed below.
+- **Explicit codes**: `en`, `vi`, `zh`, `fr`, `es`, `pt`, `hi`, `ar` apply that language's sentence rules only, which avoids splitting on another language's abbreviations. Any other code is rejected with `400`.
+
+Sentence-ending marks that none of these languages use, such as Burmese `။` or Khmer `។`, are not recognized yet. Text in those scripts still synthesizes under `auto`, but it is split into fewer, longer blocks.
 
 ---
 
 ## 📋 Streaming Speech & Tag-Aware Chunking Contract
 
-Voice-Engine includes a 2-stage chunking and audio stitching pipeline (`StreamingChunker` & `AudioJoiner`) designed for low-latency, natural-cadence speech synthesis:
+Voice-Engine includes a 2-stage chunking and audio stitching pipeline (`StreamingChunker` in `core/text.py` & `AudioJoinerStream` in `core/audio_joiner.py`) designed for low-latency, natural-cadence speech synthesis:
 
 ### Input Contract
 - **Style Instructions `(style)`**:
@@ -49,7 +52,7 @@ Voice-Engine includes a 2-stage chunking and audio stitching pipeline (`Streamin
   - Tag names are not remapped (`[laugh]` is *not* converted to `[laughing]`); only letter case is canonicalized (`[Laughing]` ➔ `[laughing]`, `[uhm]` ➔ `[Uhm]`). Unknown tags are stripped and logged (configurable). Max 2 tags per sentence.
 - **Language Parameter `lang`**:
   - Default: `"auto"` (unifies lookahead and segmentation rules across all supported scripts).
-  - Explicit: `en`, `ar`, `es`, `fr`, `hi`, `pt`, `vi`, `zh`.
+  - Explicit: `en`, `ar`, `es`, `fr`, `hi`, `pt`, `vi`, `zh`. Segmentation rules only; see [Languages](#-languages).
 
 ### Output Contract
 - **Format**: Raw PCM 16-bit signed, Little-Endian, Mono (`audio/pcm`).
@@ -66,6 +69,12 @@ Voice-Engine includes a 2-stage chunking and audio stitching pipeline (`Streamin
 voice-engine/
 ├── models/                     # Offline model storage (git-ignored)
 │   └── voxcpm/                 # VoxCPM2 local checkpoint directory
+├── eval/                       # Remote quality evaluation (not part of the package, see eval/README.md)
+│   ├── backends/               # RunPod Serverless & Modal backends
+│   ├── suites/                 # TOML evaluation suites
+│   ├── metrics.py              # Objective audio metrics
+│   ├── report.py               # Side-by-side HTML listening report
+│   └── runner.py               # Suite runner
 ├── scripts/                    # Development & quality automation
 │   ├── check.sh                # Auto-format, lint, run tests, and clean cache
 │   └── run.sh                  # Quick launcher script (Web UI / API)
@@ -78,11 +87,16 @@ voice-engine/
 │       │   ├── device.py       # Device selection & MPS safe inference
 │       │   ├── engine.py       # VoiceEngine synchronous core engine
 │       │   ├── audio.py        # Audio formatting, PCM/WAV conversion & time-stretch
+│       │   ├── audio_joiner.py # AudioJoinerStream: block stitching, padding, fades & pauses
+│       │   ├── text.py         # StreamingChunker: tag-aware sentence chunking & normalization
+│       │   ├── voxcpm_adapter.py # VoxCPM inference wrapper with per-block locking & prompt cache
+│       │   ├── stream_stats.py # Streaming delivery metrics (pacing, underruns, pre-buffer)
 │       │   ├── exceptions.py   # Error hierarchy
 │       │   ├── logging.py      # Centralized logging configuration
 │       │   ├── runtime_info.py # GPU, driver, library versions & compile state in metrics
 │       │   └── recorder.py     # Session recording & metadata persistence
 │       ├── serving/            # Platform-neutral Voice Cloning service for deployment workers
+│       │   ├── errors.py       # ServingError
 │       │   ├── request.py      # Request validation & error codes
 │       │   ├── ref_audio.py    # Reference clip normalization (ffmpeg) & LRU cache
 │       │   ├── pcm_stream.py   # PCM16 encoding & background generation thread
@@ -97,6 +111,7 @@ voice-engine/
 │       │   ├── app.py          # FastAPI application & exception handlers
 │       │   ├── server.py       # Server launcher
 │       │   ├── schemas.py      # Pydantic request/response schemas
+│       │   ├── stream.py       # Async PCM streaming with cancellation on client disconnect
 │       │   └── routes/         # Speech, voice & health route modules
 │       └── ui/                 # Web Interface
 │           ├── __init__.py
@@ -113,6 +128,8 @@ voice-engine/
 │   ├── core/                   # Core engine, audio & recorder tests
 │   ├── api/                    # REST API endpoint tests
 │   ├── cli/                    # CLI command tests
+│   ├── serving/                # Voice Cloning service tests
+│   ├── eval/                   # Evaluation suite & backend tests
 │   └── ui/                     # UI components & tab tests
 ├── pyproject.toml              # Build config & dependency definitions
 └── README.md
@@ -125,8 +142,8 @@ voice-engine/
 ### 1. Setup Environment
 ```bash
 # Clone the repository
-git clone https://github.com/username/voice-engine.git
-cd voice-engine
+git clone https://github.com/GenHiegtion/Multilingual-Voice-Engine.git
+cd Multilingual-Voice-Engine
 
 # Install dependencies (requires Python >=3.12, <3.13)
 uv sync --all-extras
@@ -156,7 +173,12 @@ VoxCPM2 is a 2B parameter model (~4.5 GB). Voice-Engine prioritizes loading weig
 To download the checkpoint into the local folder:
 ```bash
 uv run voice-engine download
+
+# Or pick another HuggingFace repo / target directory
+uv run voice-engine download --model-id openbmb/VoxCPM2 --target-dir models/voxcpm
 ```
+
+If no local checkpoint is found and `AUTO_DOWNLOAD=true` (the default), the weights are fetched on first load.
 
 When files exist in `./models/voxcpm`, Voice-Engine runs 100% offline without contacting external networks.
 
@@ -170,6 +192,17 @@ The `voice-engine` CLI provides commands for all TTS workflows:
 ```bash
 uv run voice-engine info
 ```
+
+### Servers
+```bash
+# REST API + Web UI on API_HOST:API_PORT (add --no-ui for API only, --reload for development)
+uv run voice-engine serve --host 0.0.0.0 --port 8000
+
+# Standalone Gradio Web UI (add --share for a public Gradio link)
+uv run voice-engine demo --port 7860
+```
+
+All synthesis commands also accept `--cfg` (default `2.0`), `--timesteps` (default `10`) and `--seed`.
 
 ### Voice Design (Natural Language Description)
 ```bash
@@ -205,6 +238,13 @@ uv run voice-engine batch \
   --output-dir ./batch_out/ \
   --lang en \
   --control "Professional audiobook narrator"
+
+# Batch cloning from a reference clip, slightly faster speech
+uv run voice-engine batch \
+  --input texts.txt \
+  --output-dir ./batch_out/ \
+  --ref sample_voice.wav \
+  --speed 1.1
 ```
 
 ---
@@ -223,8 +263,12 @@ Interactive documentation: `http://localhost:8000/docs`
 curl http://localhost:8000/health
 ```
 
+`GET /v1/models` lists the available model in OpenAI format.
+
 #### 2. OpenAI-Compatible Speech Synthesis
 `POST /v1/audio/speech`
+
+`voice` is used as a natural-language voice description; the OpenAI default `"alloy"` means no description. Optional fields: `speed` (WAV output only), `cfg_value`, `timesteps`, `seed`.
 
 **Standard WAV Output:**
 ```bash
@@ -241,7 +285,7 @@ curl -X POST http://localhost:8000/v1/audio/speech \
 ```
 
 **Low-Latency PCM Streaming:**
-When `stream: true`, the server returns raw `int16` 48kHz mono PCM bytes with `Content-Type: audio/pcm`:
+When `stream: true`, the server returns raw `int16` mono PCM bytes with `Content-Type: audio/pcm`. The sample rate (48kHz by default) is sent in the `X-Audio-Sample-Rate` header:
 ```bash
 curl -X POST http://localhost:8000/v1/audio/speech \
   -H "Content-Type: application/json" \
@@ -277,14 +321,29 @@ curl -X POST http://localhost:8000/v1/voice/clone \
   --output clone.wav
 ```
 
+Optional form fields: `prompt_text` (transcript of the reference audio, enables Ultimate Cloning), `voice_description`, `speed`, `cfg_value`, `timesteps`, `seed`, and `stream=true` for raw PCM output.
+
+#### 5. Batch Synthesis
+`POST /v1/batch` synthesizes several texts in one request and returns each result as base64-encoded WAV:
+```bash
+curl -X POST http://localhost:8000/v1/batch \
+  -H "Content-Type: application/json" \
+  -d '{
+    "texts": ["First sentence.", "Second sentence."],
+    "voice_description": "Calm documentary narrator",
+    "language": "en"
+  }'
+```
+
 ### HTTP Error Mapping
 
 | Exception | HTTP Status | Description |
 |---|:---:|---|
-| `UnsupportedLanguageError` | `400` | Language code is not one of the 8 supported languages |
+| `UnsupportedLanguageError` | `400` | Language code is not `auto` or one of the codes with sentence rules (`en`, `vi`, `zh`, `fr`, `es`, `pt`, `hi`, `ar`) |
 | `InferenceTimeoutError` | `408` | Synthesis exceeded `REQUEST_TIMEOUT` threshold |
 | `AudioTooLongError` | `413` | Text length exceeds safety limit `MAX_AUDIO_SECONDS` |
 | `MPSRuntimeError` | `500` | Apple Silicon MPS hardware runtime failure (fail-fast) |
+| `VoiceEngineError` | `500` | Any other engine error (e.g. model not found, warmup failure) |
 
 ---
 
@@ -297,9 +356,9 @@ All code formatting, linting, and automated testing are unified into a single sc
 ```
 
 This script automatically:
-1. Formats all code using Ruff (which natively enforces the Black formatting standard).
-2. Fixes and validates lint rules.
-3. Runs the full test suite (89 tests).
+1. Formats `src/` and `tests/` using Ruff (which natively enforces the Black formatting standard).
+2. Fixes and validates lint rules on `src/` and `tests/`.
+3. Runs the full test suite under `tests/`.
 4. Automatically cleans up `.pytest_cache` and `.ruff_cache` temporary directories.
 
 > **Note on Ruff vs Black**: Ruff's formatter was designed from the ground up as a 100% compatible drop-in replacement for Black, executing 10-100x faster in Rust. Running Black alongside Ruff is redundant.
@@ -310,12 +369,17 @@ This script automatically:
 
 | Variable | Default | Description |
 |---|---|---|
+| `MODEL_NAME` | `models/voxcpm` | Local checkpoint directory or HuggingFace repo ID (e.g. `openbmb/VoxCPM2`) |
+| `AUTO_DOWNLOAD` | `true` | Download the weights automatically when no local checkpoint is found |
 | `DEVICE` | `auto` | Execution device priority: `auto` (CUDA -> MPS -> CPU), `cuda`, `mps`, or `cpu` |
 | `LOAD_DENOISER` | `false` | Enable post-processing denoiser module |
 | `RECORD_SESSIONS` | `true` | Save audio output and metadata to disk (set `false` on production) |
 | `CLONE_CHAIN_CONTEXT` | `true` | Voice Cloning: continue text blocks from earlier generated audio for consistent voice across blocks |
 | `CLONE_CHAIN_MODE` | `anchor` | `anchor`: every block continues from one fixed healthy block (≥2.5s) of the same style, so the voice does not drift over long texts. `previous`: continue from the block before (older behaviour) |
 | `MAX_AUDIO_SECONDS` | `300` | Maximum audio duration threshold |
+| `MAX_TEXT_CHARS_STREAM` | `1500` | Voice Cloning service: maximum text length (characters) for a streaming request |
+| `MAX_TEXT_CHARS_BATCH` | `500` | Voice Cloning service: maximum text length (characters) for a whole-file request |
+| `REF_CACHE_MAX` | `32` | Voice Cloning service: normalized reference clips kept on disk (least recently used are removed) |
 | `OUTPUT_DIR` | `./outputs` | Directory for saving audio records and outputs |
 | `REQUEST_TIMEOUT` | `120.0` | API request timeout threshold in seconds |
 | `API_HOST` | `0.0.0.0` | Host IP to bind API server |
