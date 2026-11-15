@@ -21,7 +21,7 @@ CPU_CORES = 4.0
 MEMORY_MIB = 16 * 1024
 REQUEST_TIMEOUT_SECONDS = 10 * 60
 STARTUP_TIMEOUT_SECONDS = 15 * 60  # Model load, torch.compile and warm-up on a cold start
-SCALEDOWN_WINDOW_SECONDS = 5 * 60
+SCALEDOWN_WINDOW_SECONDS = 30  # Idle time is billed; a request after this waits for a cold start
 MIN_CONTAINERS = 0
 MAX_CONTAINERS = 2  # Cost guard while testing
 

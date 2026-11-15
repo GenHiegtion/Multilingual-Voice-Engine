@@ -43,7 +43,7 @@ All settings are constants at the top of `src/modal_app.py`.
 | CPU / memory | 4 cores / 16 GiB | Model load, ffmpeg and Triton compilation |
 | Inputs per container | 1 | One synthesis per GPU; a second concurrent request starts another container |
 | `min_containers` | 0 | Scale to zero while testing: no cost without traffic |
-| `scaledown_window` | 300 s | A container stays warm 5 minutes after its last request |
+| `scaledown_window` | 30 s | A container stays warm 30 s after its last request. Idle time is billed like busy time, but a request after the window waits for a cold start (about 100 s, also billed) |
 | `max_containers` | 2 | Cost guard while testing |
 | `timeout` | 600 s | Per request |
 | `startup_timeout` | 900 s | Cold start: model load, `torch.compile` and warm-up |
@@ -56,7 +56,7 @@ start, and Modal does not route requests to it.
 ## 2. First-Time Setup
 
 ```bash
-uv sync --extra modal           # installs the Modal CLI into the project environment
+uv sync --extra dev --extra modal   # test tools and the Modal CLI in the project environment
 uv run --extra modal modal setup        # opens the browser to authenticate
 uv run --extra modal modal workspace proxy-tokens create   # prints a token ID (wk-...) and secret (ws-...)
 ```
@@ -81,6 +81,40 @@ layers.
 Logs: `uv run --extra modal modal app logs voice-cloning`, or the Modal dashboard.
 
 ---
+
+### 3.1. What Persists and What a New Terminal Needs
+
+Persists across terminals and reboots, nothing to redo:
+
+* **Modal login:** `modal setup` stores the account token in `~/.modal.toml`.
+* **Modal CLI:** installed in the project `.venv` by `uv sync --extra dev --extra modal`. uv keeps
+  only the extras named in the last `uv sync` or `uv run`, so `uv run --extra modal ...` drops the
+  test tools (ruff, pytest) and a plain `uv run` drops the Modal CLI; the next command that names
+  the extra reinstalls it in a second.
+* **The deployed app and its URL:** the app keeps running (scaled to zero) until
+  `modal app stop voice-cloning`, and redeploys keep the same URL.
+* **Image layers:** later deploys rebuild only the layers whose inputs changed.
+
+Lives only in one terminal, set again in every new one:
+
+```bash
+cd ~/Documents/Multilingual-TTS
+```
+
+```bash
+read -s "TOKEN?Proxy token (wk-....ws-...): "; echo
+```
+
+```bash
+URL="https://YOUR-WORKSPACE--voice-cloning-voicecloning-web.modal.run"
+```
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/health"; echo
+```
+
+The proxy token secret is shown only once when created. If it is lost, create a new token and
+delete the old one with `modal workspace proxy-tokens delete`.
 
 ## 4. HTTP API
 
