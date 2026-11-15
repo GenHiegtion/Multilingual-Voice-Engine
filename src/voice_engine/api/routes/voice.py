@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Resp
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from voice_engine.api.schemas import VoiceDesignRequest
+from voice_engine.api.schemas import LANGUAGE_FIELD_DESCRIPTION, VoiceDesignRequest
 from voice_engine.api.stream import stream_audio_chunks
 from voice_engine.core.audio import audio_to_wav_bytes
 from voice_engine.core.engine import VoiceEngine
@@ -125,7 +125,7 @@ async def voice_clone(
     request: Request,
     audio_file: UploadFile = File(..., description="Reference audio file (WAV format recommended)"),
     text: str = Form(..., description="Text content to speak"),
-    language: str = Form("auto", description="Language code"),
+    language: str = Form("auto", description=LANGUAGE_FIELD_DESCRIPTION),
     prompt_text: str | None = Form(
         None,
         description="Transcript of the reference audio (enables Ultimate Cloning)",
