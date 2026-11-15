@@ -102,7 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--env-file",
         type=Path,
-        help="KEY=VALUE file with RUNPOD_API_KEY etc. (default: eval/.env if present)",
+        help="KEY=VALUE file with backend credentials (default: eval/.env if present)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
