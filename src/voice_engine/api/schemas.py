@@ -6,6 +6,13 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+LANGUAGE_FIELD_DESCRIPTION = (
+    "Text segmentation hint: selects the sentence-splitting rules (punctuation and abbreviations). "
+    "It is not sent to the model, which detects the language from the text itself. "
+    "'auto' (default) works for every language the model supports; "
+    "en, vi, zh, fr, es, pt, hi, ar apply that language's rules only."
+)
+
 
 class TTSRequest(BaseModel):
     """OpenAI-compatible Text-to-Speech synthesis request."""
@@ -33,7 +40,7 @@ class TTSRequest(BaseModel):
     )
     language: str = Field(
         default="auto",
-        description="Language code ('auto' for multilingual/auto-detect, or en, vi, zh, fr, es, pt, hi, ar)",
+        description=LANGUAGE_FIELD_DESCRIPTION,
     )
     stream: bool = Field(
         default=False,
@@ -68,7 +75,7 @@ class VoiceDesignRequest(BaseModel):
     )
     language: str = Field(
         default="auto",
-        description="Language code ('auto' or specific code)",
+        description=LANGUAGE_FIELD_DESCRIPTION,
     )
     cfg_value: float = Field(
         default=2.0,
@@ -108,7 +115,7 @@ class BatchTTSRequest(BaseModel):
     )
     language: str = Field(
         default="auto",
-        description="Language code ('auto' or specific code)",
+        description=LANGUAGE_FIELD_DESCRIPTION,
     )
     cfg_value: float = Field(
         default=2.0,

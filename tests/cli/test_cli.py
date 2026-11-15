@@ -33,7 +33,7 @@ def test_cli_info():
     result = runner.invoke(app, ["info"])
     assert result.exit_code == 0
     assert "Voice-Engine Configuration & Environment" in result.stdout
-    assert "Supported Languages" in result.stdout
+    assert "Language Codes" in result.stdout
     assert "Vietnamese" in result.stdout
 
 

@@ -28,6 +28,11 @@ app = typer.Typer(
 )
 console = Console()
 
+LANG_HELP = (
+    "Text segmentation hint ('auto' or en, vi, zh, fr, es, pt, hi, ar). "
+    "Selects sentence-splitting rules only; the model detects the language from the text"
+)
+
 
 def _get_engine(config: Settings | None = None) -> VoiceEngine:
     """Instantiate and load the engine with user status display."""
@@ -49,7 +54,7 @@ def design(
     ] = None,
     lang: Annotated[
         str,
-        typer.Option("--lang", "-l", help="Language code ('auto' or en, vi, zh, fr, es, pt, hi, ar)"),
+        typer.Option("--lang", "-l", help=LANG_HELP),
     ] = "auto",
     output: Annotated[
         Path,
@@ -101,7 +106,7 @@ def clone(
     ] = None,
     lang: Annotated[
         str,
-        typer.Option("--lang", "-l", help="Language code ('auto' or en, vi, zh, fr, es, pt, hi, ar)"),
+        typer.Option("--lang", "-l", help=LANG_HELP),
     ] = "auto",
     output: Annotated[
         Path,
@@ -153,9 +158,7 @@ def batch(
         Path | None,
         typer.Option("--ref", "-r", help="Optional reference audio for cloning"),
     ] = None,
-    lang: Annotated[
-        str, typer.Option("--lang", "-l", help="Language code ('auto' or specific code)")
-    ] = "auto",
+    lang: Annotated[str, typer.Option("--lang", "-l", help=LANG_HELP)] = "auto",
     cfg_value: Annotated[float, typer.Option("--cfg", help="Classifier-Free Guidance strength")] = 2.0,
     timesteps: Annotated[int, typer.Option("--timesteps", help="Diffusion timesteps")] = 10,
     seed: Annotated[
@@ -292,15 +295,21 @@ def info() -> None:
 
     console.print(table)
 
-    lang_table = Table(title="Supported Languages (8 + auto)", show_header=True, header_style="bold cyan")
+    lang_table = Table(
+        title="Language Codes (sentence-splitting rules)", show_header=True, header_style="bold cyan"
+    )
     lang_table.add_column("Code", style="green", width=10)
-    lang_table.add_column("Language Name", style="white")
+    lang_table.add_column("Rules", style="white")
 
-    lang_table.add_row("auto", "Auto Detect / Multilingual")
+    lang_table.add_row("auto", "All rules combined (any language)")
     for code, name in SUPPORTED_LANGUAGES.items():
         lang_table.add_row(code, name)
 
     console.print(lang_table)
+    console.print(
+        "[dim]The model detects the language from the text and supports 30 languages; "
+        "--lang only selects how text is split into sentences.[/dim]"
+    )
 
 
 if __name__ == "__main__":
