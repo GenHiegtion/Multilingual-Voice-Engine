@@ -1,4 +1,4 @@
-"""Deployment backends. Add a module per target (e.g. modal.py) and register it in make_backend."""
+"""Deployment backends. Add a module per target and register it in make_backend."""
 
 from __future__ import annotations
 
@@ -13,4 +13,8 @@ def make_backend(name: str, endpoint_id: str | None = None) -> Backend:
         from eval.backends.runpod import RunpodBackend
 
         return RunpodBackend.from_env(endpoint_id=endpoint_id)
-    raise BackendError(f"Unknown backend '{name}'. Available: runpod")
+    if name == "modal":
+        from eval.backends.modal import ModalBackend
+
+        return ModalBackend.from_env(endpoint_id=endpoint_id)
+    raise BackendError(f"Unknown backend '{name}'. Available: runpod, modal")
