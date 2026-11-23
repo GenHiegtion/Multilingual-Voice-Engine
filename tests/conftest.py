@@ -63,7 +63,8 @@ def test_settings(tmp_path: Any) -> Settings:
         model_name="mock/VoxCPM2",
         device="cpu",
         max_audio_seconds=30,
-        request_timeout=5.0,
+        # Generous: librosa's first time_stretch JIT-compiles with numba, slow on a cold CI runner
+        request_timeout=60.0,
         output_dir=tmp_path / "outputs",
         ui_enabled=False,
     )

@@ -43,6 +43,8 @@ def test_collect_runtime_info_on_cuda_reports_gpu_and_driver(monkeypatch: pytest
     props = SimpleNamespace(name="NVIDIA GeForce RTX 4090", major=8, minor=9, total_memory=24 * 1024**3)
     monkeypatch.setattr(runtime_info.torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(runtime_info.torch.cuda, "get_device_properties", lambda index: props)
+    # A CUDA build of torch on a machine without a GPU fails inside cudnn.version()
+    monkeypatch.setattr(runtime_info.torch.backends.cudnn, "version", lambda: 91002)
 
     def fake_run(*args: Any, **kwargs: Any) -> SimpleNamespace:
         return SimpleNamespace(stdout="580.65.06\n")
