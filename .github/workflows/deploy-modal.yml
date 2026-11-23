@@ -1,0 +1,58 @@
+name: Deploy Modal App
+
+on:
+  push:
+    branches:
+      - deploy/modal
+    # Only changes that alter the deployed app; docs, eval and test-only changes are skipped
+    paths:
+      - "src/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/deploy-modal.yml"
+  workflow_dispatch: # "Run workflow" button: redeploy without a new commit
+
+# Queue deploys instead of cancelling one halfway
+concurrency:
+  group: deploy-modal
+  cancel-in-progress: false
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Free Disk Space on GitHub Runner
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: true
+
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.1"
+
+      - name: Install Dependencies
+        run: uv sync --frozen --extra dev --extra modal
+
+      - name: Lint
+        run: uv run --no-sync ruff check src tests
+
+      - name: Test
+        run: uv run --no-sync pytest -q
+
+      - name: Deploy to Modal
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: uv run --no-sync modal deploy src/modal_app.py

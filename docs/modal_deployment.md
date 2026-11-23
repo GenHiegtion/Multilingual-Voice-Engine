@@ -80,6 +80,29 @@ layers.
 
 Logs: `uv run --extra modal modal app logs voice-cloning`, or the Modal dashboard.
 
+### Automatic Deploy (GitHub Actions)
+
+`.github/workflows/deploy-modal.yml` lints, tests and deploys on every push to `deploy/modal` that
+changes `src/**`, `pyproject.toml` or `uv.lock`; pushes that touch only docs, eval or tests do not
+deploy. "Run workflow" on the Actions tab redeploys without a new commit.
+
+The workflow needs two repository secrets, `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`: a Modal
+**API token** (dashboard → Settings → API Tokens, or `modal token new`). The proxy token from
+section 2 only calls the endpoint and cannot deploy.
+
+### Changing Autoscaling Without a Deploy
+
+`min_containers`, `max_containers`, `scaledown_window` and `buffer_containers` can be changed on
+the running app, effective in seconds:
+
+```bash
+uv run --extra modal python -c "import modal; modal.Cls.from_name('voice-cloning', 'VoiceCloning')().update_autoscaler(min_containers=1)"
+```
+
+The override lasts until the next deploy, which restores the values in `src/modal_app.py`.
+Settings read from the environment (`.env(...)` in the image, defaults in `config.py`) need a
+deploy.
+
 ---
 
 ### 3.1. What Persists and What a New Terminal Needs
