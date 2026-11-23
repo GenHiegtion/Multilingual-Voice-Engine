@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -12,6 +13,13 @@ from voice_engine.cli.main import app
 from voice_engine.core.exceptions import UnsupportedLanguageError
 
 runner = CliRunner()
+
+# Typer forces Rich colours when GITHUB_ACTIONS is set; escape codes can split an option name
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _plain(text: str) -> str:
+    return ANSI_ESCAPE.sub("", text)
 
 
 def test_cli_help():
@@ -41,8 +49,9 @@ def test_cli_download_help():
     """Verify voice-engine download command help."""
     result = runner.invoke(app, ["download", "--help"])
     assert result.exit_code == 0
-    assert "model-id" in result.stdout
-    assert "target-dir" in result.stdout
+    output = _plain(result.stdout)
+    assert "model-id" in output
+    assert "target-dir" in output
 
 
 def test_cli_design_mocked(tmp_path: Path):
