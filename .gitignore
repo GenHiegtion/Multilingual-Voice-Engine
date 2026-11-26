@@ -29,3 +29,6 @@ eval/runs/
 eval/voices/*
 !eval/voices/.gitkeep
 eval/.env
+
+# Structure rules
+.claude/
