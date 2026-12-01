@@ -9,6 +9,7 @@ wheels/
 # Virtual environments & environments
 .venv/
 .env
+.env.console
 
 # Inputs/Outputs & binaries
 inputs/

@@ -7,6 +7,9 @@ on:
     # Only changes that alter the deployed app; docs, eval and test-only changes are skipped
     paths:
       - "src/**"
+      # The test console is a separate app, deployed by hand (docs/modal_deployment.md, 3.2)
+      - "!src/tts_console/**"
+      - "!src/modal_console.py"
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/deploy-modal.yml"

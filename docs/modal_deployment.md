@@ -13,6 +13,7 @@ in that voice.
 | `voice_engine.serving` | `main` branch, shared by every deployment | Request validation, reference clip normalization and cache, streaming, CUDA OOM recovery |
 | `src/modal_web.py` | this branch only | FastAPI app: `POST /clone` (NDJSON stream or JSON) and `GET /health` |
 | `src/modal_app.py` | this branch only | Modal image, GPU and scaling settings, model load and warm-up per container |
+| `src/tts_console/`, `src/modal_console.py` | this branch only | Test console: a separate CPU app with a web page that warms the GPU app on demand and shows its state and cost (section 3.2) |
 
 Changes to request handling go to `main` and reach this branch by merging `main`, then
 redeploying.
@@ -83,8 +84,8 @@ Logs: `uv run --extra modal modal app logs voice-cloning`, or the Modal dashboar
 ### Automatic Deploy (GitHub Actions)
 
 `.github/workflows/deploy-modal.yml` lints, tests and deploys on every push to `deploy/modal` that
-changes `src/**`, `pyproject.toml` or `uv.lock`; pushes that touch only docs, eval or tests do not
-deploy. "Run workflow" on the Actions tab redeploys without a new commit.
+changes `src/**` (except the test console), `pyproject.toml` or `uv.lock`; pushes that touch only
+docs, eval, tests or the console do not deploy. "Run workflow" on the Actions tab redeploys without a new commit.
 
 The workflow needs two repository secrets, `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`: a Modal
 **API token** (dashboard → Settings → API Tokens, or `modal token new`). The proxy token from
@@ -102,6 +103,9 @@ uv run --extra modal python -c "import modal; modal.Cls.from_name('voice-cloning
 The override lasts until the next deploy, which restores the values in `src/modal_app.py`.
 Settings read from the environment (`.env(...)` in the image, defaults in `config.py`) need a
 deploy.
+
+The test console (section 3.2) makes the same change from a web page and turns it off again on a
+timer.
 
 ---
 
@@ -138,6 +142,99 @@ curl -s -H "Authorization: Bearer $TOKEN" "$URL/health"; echo
 
 The proxy token secret is shown only once when created. If it is lost, create a new token and
 delete the old one with `modal workspace proxy-tokens delete`.
+
+### 3.2. Test Console
+
+A separate Modal app, `voice-cloning-console`, serves a password-protected page for test sessions.
+It runs on a fraction of a CPU core, scales to zero, and never touches the GPU image.
+
+**What the page does**
+
+* **Warm up:** sets `min_containers` to 1, 2 or 3 on the GPU app, so that many containers start
+  right away (the cold start still takes about 2 minutes), and keeps them for 15 min to 4 hours.
+  If the count is above `max_containers`, the maximum is raised to match for the warm-up and
+  put back when it ends. The page shows a countdown, the auto-off time, and an estimate of the
+  GPU cost so far and until the end. **+30 min** extends the timer.
+* **Turn off now:** shown whenever a GPU container runs, whether a warm-up or a request started
+  it. It sets `min_containers = 0`, then stops every container of the GPU app the way
+  `modal container stop --graceful` does: a request in progress finishes first. Without it, a
+  container started by a request stops by itself after the idle window (`scaledown_window`,
+  30 s). The SDK has no public call for this, so `src/modal_console.py` uses the same internal
+  calls as the Modal CLI; recheck it after upgrading the `modal` package.
+* **Auto-off:** a warm-up always has an end time. `enforce_timer` runs every 5 minutes and sets
+  `min_containers = 0` once it passes, even when no one has the page open; the containers then
+  stop after the idle window. A minimum above 0 set elsewhere (the CLI command above) gets a
+  60-minute auto-off the next time the timer runs.
+* **Most GPUs when busy:** sets `max_containers` to 1, 2 or 3, the ceiling Modal scales up to
+  when requests pile up. A deploy of the GPU app restores the value in `src/modal_app.py`.
+  `scaledown_window` and `buffer_containers` are not on the page; change them in
+  `src/modal_app.py` or with the CLI command above.
+* **Status:** Off, Starting, Ready or Busy, with the number of ready, starting and busy containers
+  and queued requests. The page refreshes every 5 seconds while the tab is visible. Reading the
+  state uses the Modal control plane, so it neither wakes a container nor resets its idle timer.
+* **Usage** (last hour, 24 hours or 7 days): requests that succeeded, failed or timed out;
+  end-to-end latency and execution time (p50, p90, p99); container starts and start failures;
+  startup time, GPU utilization, CPU and memory per container.
+* **Cost:** billed cost of the GPU app and the console over the last 24 hours and this month
+  (UTC), split by resource (L40S, CPU, memory). Modal bills complete hours, so the current hour
+  is missing; the figures refresh every 15 minutes.
+* **Endpoint check:** on request, calls `GET /health` with the proxy token and shows the runtime
+  info. This is a real request: when no GPU runs it starts one and waits for the cold start
+  (about 2 minutes, billed like any request); the page says so beforehand and counts the wait.
+* **Activity:** the last 30 actions, with who did them and when, including failed endpoint checks
+  and turn-offs. Actions of the auto-off timer are marked with a dot.
+
+Every deploy of the GPU app (including the automatic one from GitHub Actions) restores
+`min_containers = 0`; the console then drops its timer.
+
+**Setup** (once). The page and the timer read their settings from a Modal Secret named
+`voice-cloning-console`, uploaded from `.env.console` (git-ignored; template
+`.env.console.example`):
+
+| Key | Required | Meaning |
+|---|---|---|
+| `CONSOLE_USERNAME`, `CONSOLE_PASSWORD` | password yes | What the sign-in form on the page asks for. User name defaults to `admin` and appears in the activity log; the password needs at least 12 characters, otherwise sign-in and every request get `503` |
+| `VOICE_CLONING_URL` | no | Endpoint URL from section 3 (`MODAL_URL` in `eval/.env`), for the endpoint check |
+| `MODAL_PROXY_TOKEN_ID`, `MODAL_PROXY_TOKEN_SECRET` | no | Proxy token from section 2 (the same pair as in `eval/.env`), for the endpoint check |
+| `GPU_HOURLY_USD` | no | GPU price per hour for the warm-up estimate, default `1.95` (L40S) |
+
+The console needs no API token: code running on Modal is already signed in to its workspace.
+Do not add `MODAL_TOKEN_ID` / `MODAL_TOKEN_SECRET` (the GitHub Actions deploy token) to this
+secret.
+
+```bash
+cp .env.console.example .env.console   # then fill in the values
+uv run --extra modal modal secret create voice-cloning-console --from-dotenv .env.console --force
+```
+
+`--force` replaces an existing secret, so the same command applies later changes; a running
+console picks them up when its container next starts (or redeploy it). The secret then appears
+on the Modal dashboard under **Secrets** in the main menu (not under Settings). Then deploy:
+
+```bash
+uv run --extra modal modal deploy src/modal_console.py
+```
+
+The command prints the page URL, of the form
+`https://<workspace>--voice-cloning-console-web.<region>.modal.run` (the region part, such as
+`us-east`, may be absent). The page opens on a sign-in form; signing in keeps you signed in for
+7 days in that browser, until **Sign out** or a change of `CONSOLE_PASSWORD`, which ends every
+session. Five wrong passwords in 5 minutes pause sign-in for the rest of those 5 minutes.
+GitHub Actions deploys only the GPU app; redeploy the console by hand
+after changing `src/tts_console/` or `src/modal_console.py`.
+
+**Cost of the console itself:** the page container (0.25 CPU core) stays up 5 minutes after the
+last page refresh, and the timer runs for a few seconds every 5 minutes, together a few cents a
+month. The cost panel lists it as `voice-cloning-console`.
+
+**When something looks wrong**
+
+* `Console password is not configured`: `CONSOLE_PASSWORD` in the secret is missing or shorter
+  than 12 characters. Fix `.env.console`, then run both commands above again (secret, then deploy).
+* `Could not read ...: NotFoundError`: the GPU app `voice-cloning` is not deployed.
+* `Billing report unavailable`: the workspace cannot read billing reports; the rest of the page
+  still works.
+* Logs: `uv run --extra modal modal app logs voice-cloning-console`.
 
 ## 4. HTTP API
 
@@ -250,8 +347,8 @@ def stream_clone(url: str, token: str, text: str, ref_audio_b64: str) -> bytes:
 ## 5. Things to Check on the First Deploy
 
 * **Cold start time:** the first request after scale-to-zero waits for the container start.
-  Measure it with `GET /health` and decide whether `min_containers=1` is worth its cost for
-  Voice Chat.
+  The console's usage panel shows the measured startup time; use it to decide whether
+  `min_containers=1` is worth its cost for Voice Chat.
 * **Long streams and the 150 s web limit:** Modal documents a 150 s HTTP limit for web
   endpoints. A stream sends its first line within seconds, but confirm with a 1500-character
   request that a stream longer than 150 s is not cut off.
