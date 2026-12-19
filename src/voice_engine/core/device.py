@@ -6,8 +6,6 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-import torch
-
 from voice_engine.core.exceptions import MPSRuntimeError
 
 log = logging.getLogger("voice_engine.core.device")
@@ -15,6 +13,8 @@ log = logging.getLogger("voice_engine.core.device")
 
 def _warn_if_unavailable(device: str) -> None:
     """Log a warning if the requested hardware device is not available."""
+    import torch
+
     dev = device.lower()
     if dev == "mps" and not torch.backends.mps.is_available():
         log.warning("MPS device requested, but torch.backends.mps.is_available() is False.")
@@ -34,6 +34,8 @@ def resolve_device(device: str = "auto") -> str:
     if device != "auto":
         _warn_if_unavailable(device)
         return device
+
+    import torch
 
     if torch.cuda.is_available():
         return "cuda"

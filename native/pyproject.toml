@@ -1,0 +1,14 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "pybind11>=2.13"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "voxcpm-audiocpp"
+version = "0.1.0"
+description = "VoxCPM2 on audio.cpp (C++/ggml) for voice_engine's audio.cpp runtime"
+requires-python = ">=3.12,<3.13"
+dependencies = ["numpy>=1.26"]
+
+[tool.scikit-build]
+cmake.version = ">=3.20"
+build.verbose = true

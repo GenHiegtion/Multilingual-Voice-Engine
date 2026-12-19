@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import gc
 import logging
-
-import torch
+import sys
 
 log = logging.getLogger(__name__)
 
@@ -14,11 +13,12 @@ _OOM_MARKERS = ("out of memory", "CUBLAS_STATUS_ALLOC_FAILED", "CUDNN_STATUS_ALL
 
 def is_oom_error(exc: BaseException) -> bool:
     """Return True if ``exc`` or any exception in its cause/context chain is a CUDA OOM."""
+    torch = sys.modules.get("torch")
     seen: set[int] = set()
     cur: BaseException | None = exc
     while cur is not None and id(cur) not in seen:
         seen.add(id(cur))
-        if isinstance(cur, torch.cuda.OutOfMemoryError):
+        if torch is not None and isinstance(cur, torch.cuda.OutOfMemoryError):
             return True
         if isinstance(cur, RuntimeError) and any(m in str(cur) for m in _OOM_MARKERS):
             return True
@@ -52,16 +52,26 @@ class GpuHealth:
         self._cleanup_pending = True
 
     def recover(self) -> None:
-        """Free cached memory after an OOM and probe the GPU, if an OOM was recorded."""
+        """Free cached memory after an OOM and probe the GPU, if an OOM was recorded.
+
+        Without PyTorch (the audio.cpp runtime) there is no allocator to empty or probe, so the
+        process is reported unhealthy and gets replaced.
+        """
         if not self._cleanup_pending:
             return
         gc.collect()
-        if torch.cuda.is_available():
+        torch = sys.modules.get("torch")
+        if torch is None:
+            log.error("Out of GPU memory without PyTorch to recover; process needs a restart")
+            self._unhealthy = True
+        elif torch.cuda.is_available():
             torch.cuda.empty_cache()
             self._probe()
         self._cleanup_pending = False
 
     def _probe(self) -> None:
+        import torch
+
         try:
             torch.zeros(1, device="cuda").add_(1)
             torch.cuda.synchronize()

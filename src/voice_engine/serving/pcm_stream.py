@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import base64
 import queue
+import sys
 import threading
 from collections.abc import Iterable, Iterator
 from typing import Any
 
 import numpy as np
-import torch
 
 # About 2.7 s of 48 kHz PCM16 per message, so one message stays small whatever the backlog
 MAX_BATCH_BYTES = 256 * 1024
@@ -23,7 +23,8 @@ def to_pcm16_bytes(chunk: Any) -> bytes:
     """Convert raw bytes, a torch tensor or a numpy array into PCM16 little-endian bytes."""
     if isinstance(chunk, bytes | bytearray | memoryview):
         return bytes(chunk)
-    if isinstance(chunk, torch.Tensor):
+    torch = sys.modules.get("torch")  # Only the PyTorch runtime yields tensors
+    if torch is not None and isinstance(chunk, torch.Tensor):
         chunk = chunk.detach().float().cpu().numpy()
 
     arr = np.asarray(chunk).reshape(-1)
