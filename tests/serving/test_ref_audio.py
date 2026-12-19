@@ -44,6 +44,8 @@ def test_normalize_ref_audio_other_rate_becomes_mono_at_target_rate(tmp_path: Pa
         (make_wav_base64(duration_sec=31.0, sr=8000), "REF_AUDIO_TOO_LONG"),
         ("A" * (6 * 1024 * 1024 + 4), "REF_AUDIO_TOO_LARGE"),
     ],
+    # Explicit ids: otherwise pytest -v prints the raw base64 payloads (MBs of text).
+    ids=["invalid_base64", "unreadable", "too_short", "too_long", "too_large"],
 )
 def test_normalize_ref_audio_bad_clip_raises_code_and_leaves_no_file(
     tmp_path: Path, ref: str, code: str
