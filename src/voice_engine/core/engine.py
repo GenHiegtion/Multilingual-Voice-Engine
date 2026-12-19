@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import math
 import threading
@@ -13,7 +12,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
-import torch
 
 from voice_engine.core.audio import (
     DEFAULT_SAMPLE_RATE,
@@ -25,13 +23,13 @@ from voice_engine.core.audio import (
     save_audio as save_audio_file,
 )
 from voice_engine.core.audio_joiner import AudioJoinerStream, join_blocks
+from voice_engine.core.audiocpp_adapter import MAX_PROMPT_SECONDS, AudioCppAdapter, load_native_model
 from voice_engine.core.config import Settings, get_settings, resolve_model_path, validate_language
 from voice_engine.core.device import resolve_device, resolve_optimize, safe_inference
-from voice_engine.core.exceptions import AudioTooLongError, WarmupError
-from voice_engine.core.runtime_info import collect_runtime_info
+from voice_engine.core.exceptions import AudioTooLongError, ModelNotFoundError, WarmupError
 from voice_engine.core.stream_stats import StreamStats
 from voice_engine.core.text import Chunk, estimate_sec, is_cjk, split_text
-from voice_engine.core.voxcpm_adapter import VoxCPMAdapter, build_chained_cache
+from voice_engine.core.voxcpm_adapter import VoxCPMAdapter
 
 if TYPE_CHECKING:
     pass
@@ -64,6 +62,13 @@ SPEECH_AMPLITUDE = 0.005
 WARMUP_TEXT = "Hello world."
 WARMUP_TIMESTEPS = 5
 WARMUP_CFG_VALUE = 1.5
+
+# audio.cpp runtime: VoxCPM2 converted to GGUF with its original dtypes (not quantized), pinned
+AUDIOCPP_GGUF_REPO = "audio-cpp/audio.cpp-gguf"
+AUDIOCPP_GGUF_FILE = "VoxCPM2-GGUF/voxcpm2-orig.gguf"
+AUDIOCPP_GGUF_REVISION = "6cfb9fb92f11caa4c99665eff95f9ed44daad818"
+# Engine device names mapped to audio.cpp backends; "auto" lets audio.cpp pick the best one
+AUDIOCPP_DEVICES = {"auto": "auto", "cuda": "cuda", "mps": "metal", "cpu": "cpu"}
 
 
 @dataclass
@@ -143,11 +148,17 @@ class VoiceEngine:
     ) -> None:
         self.config = config or get_settings()
         self.model_name = model_name
-        self._device = resolve_device(device)
-        self._optimize = resolve_optimize(self._device) if optimize is None else optimize
+        self._backend = self.config.engine_backend
+        if self._backend == "audiocpp":
+            # audio.cpp picks its own device; resolving it here would import torch
+            self._device = device.split(":")[0]
+            self._optimize = False
+        else:
+            self._device = resolve_device(device)
+            self._optimize = resolve_optimize(self._device) if optimize is None else optimize
         self._load_denoiser = load_denoiser
         self._voxcpm: Any = None
-        self._adapter: VoxCPMAdapter | None = None
+        self._adapter: VoxCPMAdapter | AudioCppAdapter | None = None
         self._sample_rate: int = DEFAULT_SAMPLE_RATE
         self.last_metrics: dict[str, Any] = {}
         # Hardware, versions and compile state, filled in by load_model()
@@ -157,6 +168,8 @@ class VoiceEngine:
     def from_config(cls, config: Settings | None = None) -> VoiceEngine:
         """Instantiate VoiceEngine from a Settings configuration instance."""
         cfg = config or get_settings()
+        if cfg.engine_backend == "audiocpp":
+            return cls(model_name=cfg.audiocpp_model_path, device=cfg.device, config=cfg)
         dev = resolve_device(cfg.device)
         opt = resolve_optimize(dev)
         return cls(
@@ -178,8 +191,13 @@ class VoiceEngine:
         return self._sample_rate
 
     @property
-    def adapter(self) -> VoxCPMAdapter:
-        """Underlying thread-safe VoxCPM adapter."""
+    def backend(self) -> str:
+        """Model runtime: 'pytorch' (VoxCPM) or 'audiocpp' (audio.cpp)."""
+        return self._backend
+
+    @property
+    def adapter(self) -> VoxCPMAdapter | AudioCppAdapter:
+        """Underlying thread-safe model adapter."""
         self._ensure_loaded()
         if self._adapter is None:
             self._adapter = VoxCPMAdapter(self._voxcpm, cache_capacity=16)
@@ -188,6 +206,9 @@ class VoiceEngine:
     def load_model(self) -> None:
         """Load VoxCPM2 checkpoint into memory, checking local models/ first."""
         if self._voxcpm is not None:
+            return
+        if self._backend == "audiocpp":
+            self._load_audiocpp()
             return
 
         model_path = resolve_model_path(self.model_name)
@@ -246,7 +267,51 @@ class VoiceEngine:
         log.info("VoxCPM model successfully loaded from %s.", model_path)
         self._record_runtime_info()
 
+    def _audiocpp_model_path(self) -> Path:
+        """Local GGUF checkpoint, downloaded from the pinned repository when missing and allowed."""
+        path = Path(self.model_name)
+        if path.is_file():
+            return path
+        if not self.config.auto_download:
+            raise ModelNotFoundError(f"GGUF checkpoint not found at '{path}' and AUTO_DOWNLOAD is off")
+        from huggingface_hub import hf_hub_download
+
+        log.info("GGUF checkpoint not found at '%s'; downloading %s", path, AUDIOCPP_GGUF_FILE)
+        downloaded = hf_hub_download(
+            AUDIOCPP_GGUF_REPO,
+            AUDIOCPP_GGUF_FILE,
+            revision=AUDIOCPP_GGUF_REVISION,
+            local_dir=str(Path("models") / "voxcpm2-gguf"),
+        )
+        return Path(downloaded)
+
+    def _load_audiocpp(self) -> None:
+        model_path = self._audiocpp_model_path()
+        backend = AUDIOCPP_DEVICES.get(self._device)
+        if backend is None:
+            raise ValueError(f"Device '{self._device}' is not supported by the audio.cpp runtime")
+        log.info("Loading VoxCPM2 GGUF '%s' with audio.cpp (backend=%s)...", model_path, backend)
+        start = time.perf_counter()
+        model = load_native_model(
+            str(model_path),
+            backend,
+            threads=self.config.audiocpp_threads,
+            max_prompt_seconds=MAX_PROMPT_SECONDS,
+        )
+        self._voxcpm = model
+        self._sample_rate = model.sample_rate
+        self._adapter = AudioCppAdapter(model, cache_capacity=16)
+        self.runtime_info = {
+            "engine": "audio.cpp",
+            "model_load_seconds": round(time.perf_counter() - start, 2),
+            "weights": model_path.name,
+            **model.info,
+        }
+        log.info("Runtime: %s", self.runtime_info)
+
     def _record_runtime_info(self) -> None:
+        from voice_engine.core.runtime_info import collect_runtime_info
+
         tts_model = getattr(self._voxcpm, "tts_model", None)
         self.runtime_info = collect_runtime_info(self._device, self._optimize, tts_model)
         log.info("Runtime: %s", self.runtime_info)
@@ -310,14 +375,8 @@ class VoiceEngine:
         log.info("VoxCPM engine warm-up completed in %.2fs.", time.perf_counter() - start)
 
     def _apply_seed(self, seed: int | None) -> None:
-        """Set random seeds across torch devices for reproducible synthesis."""
-        if seed is not None:
-            torch.manual_seed(seed)
-            if torch.cuda.is_available():
-                torch.cuda.manual_seed_all(seed)
-            if hasattr(torch, "mps") and hasattr(torch.mps, "manual_seed"):
-                with contextlib.suppress(Exception):
-                    torch.mps.manual_seed(seed)
+        """Make the next block start from the RNG state of ``seed``, for reproducible synthesis."""
+        self.adapter.apply_seed(seed)
 
     @staticmethod
     def _styled_text(chunk: Chunk, clone_mode: str) -> str:
@@ -355,7 +414,7 @@ class VoiceEngine:
         if context is None:
             return styled, base_cache, trace
 
-        chained = build_chained_cache(base_cache, context.text, context.feats)
+        chained = self.adapter.chain_cache(base_cache, context.text, context.feats)
         if chained is None:
             return styled, base_cache, trace
         trace.chained = True
