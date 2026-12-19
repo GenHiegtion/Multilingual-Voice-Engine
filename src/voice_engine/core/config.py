@@ -89,6 +89,22 @@ class Settings(BaseSettings):
         default="auto",
         description="Compute device: 'auto', 'mps', 'cuda', or 'cpu'",
     )
+    engine_backend: Literal["pytorch", "audiocpp"] = Field(
+        default="pytorch",
+        description=(
+            "Model runtime: 'pytorch' (VoxCPM with torch.compile) or 'audiocpp' (audio.cpp, C++/ggml; "
+            "needs the voxcpm_audiocpp extension from native/, loads in seconds and never imports torch)"
+        ),
+    )
+    audiocpp_model_path: str = Field(
+        default="models/voxcpm2-gguf/VoxCPM2-GGUF/voxcpm2-orig.gguf",
+        description="audio.cpp runtime: VoxCPM2 GGUF checkpoint, downloaded there when missing",
+    )
+    audiocpp_threads: int = Field(
+        default=4,
+        ge=1,
+        description="audio.cpp runtime: CPU threads for ggml",
+    )
     load_denoiser: bool = Field(
         default=False,
         description="Whether to load denoiser model for audio enhancement",

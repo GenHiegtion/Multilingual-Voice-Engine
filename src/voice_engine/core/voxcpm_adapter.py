@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from collections import OrderedDict
@@ -108,6 +109,27 @@ class VoxCPMAdapter:
     def raw_model(self) -> Any:
         """Reference to the underlying VoxCPM model instance."""
         return self._voxcpm
+
+    @staticmethod
+    def apply_seed(seed: int | None) -> None:
+        """Seed every torch RNG so the next block draws the same noise for the same seed."""
+        if seed is None:
+            return
+        import torch
+
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+        if hasattr(torch, "mps") and hasattr(torch.mps, "manual_seed"):
+            with contextlib.suppress(Exception):
+                torch.mps.manual_seed(seed)
+
+    @staticmethod
+    def chain_cache(
+        base_cache: dict[str, Any], prev_text: str, prev_feats: list[Any]
+    ) -> dict[str, Any] | None:
+        """Continuation cache from a finished block; see ``build_chained_cache``."""
+        return build_chained_cache(base_cache, prev_text, prev_feats)
 
     def get_or_build_prompt_cache(
         self,

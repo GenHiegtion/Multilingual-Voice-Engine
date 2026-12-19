@@ -182,6 +182,8 @@ If no local checkpoint is found and `AUTO_DOWNLOAD=true` (the default), the weig
 
 When files exist in `./models/voxcpm`, Voice-Engine runs 100% offline without contacting external networks.
 
+With `ENGINE_BACKEND=audiocpp` the engine loads the same weights converted to GGUF (original dtypes, not quantized) from `AUDIOCPP_MODEL_PATH` instead, and `MODEL_NAME` and `LOAD_DENOISER` are not used. Block chunking, anchor chaining and the voice prompt cache work the same on both runtimes. Building the extension is described in [native/README.md](native/README.md).
+
 ---
 
 ## 💻 CLI Usage
@@ -372,6 +374,9 @@ This script automatically:
 | `MODEL_NAME` | `models/voxcpm` | Local checkpoint directory or HuggingFace repo ID (e.g. `openbmb/VoxCPM2`) |
 | `AUTO_DOWNLOAD` | `true` | Download the weights automatically when no local checkpoint is found |
 | `DEVICE` | `auto` | Execution device priority: `auto` (CUDA -> MPS -> CPU), `cuda`, `mps`, or `cpu` |
+| `ENGINE_BACKEND` | `pytorch` | Model runtime: `pytorch` (VoxCPM) or `audiocpp` (same VoxCPM2 weights in GGUF on audio.cpp, no PyTorch; needs the extension from [native/](native/README.md)) |
+| `AUDIOCPP_MODEL_PATH` | `models/voxcpm2-gguf/VoxCPM2-GGUF/voxcpm2-orig.gguf` | `audiocpp` only: GGUF checkpoint, downloaded from the pinned repository when missing and `AUTO_DOWNLOAD=true` |
+| `AUDIOCPP_THREADS` | `4` | `audiocpp` only: CPU threads for the parts audio.cpp runs on the CPU |
 | `LOAD_DENOISER` | `false` | Enable post-processing denoiser module |
 | `RECORD_SESSIONS` | `true` | Save audio output and metadata to disk (set `false` on production) |
 | `CLONE_CHAIN_CONTEXT` | `true` | Voice Cloning: continue text blocks from earlier generated audio for consistent voice across blocks |
