@@ -1,8 +1,12 @@
 """Modal deployment: the Voice Cloning service as an authenticated HTTP endpoint on an L40S.
 
-The image bakes in the model weights, so a container only loads them from local disk. Containers
-scale to zero after ``SCALEDOWN_WINDOW_SECONDS`` without requests; the next request waits for a
-cold start (image pull, model load, compile and warm-up).
+The model runs on audio.cpp (C++/ggml, ``ENGINE_BACKEND=audiocpp``) instead of PyTorch: same VoxCPM2
+weights as a GGUF, same block chunking, anchor chaining and prompt cache, without torch.compile, so a
+cold start takes about 8 s instead of about 80 s, and synthesis runs about 2.5x faster.
+
+The image bakes in the weights and the compiled extension, so a container only loads them from local
+disk. Containers scale to zero after ``SCALEDOWN_WINDOW_SECONDS`` without requests; the next request
+waits for a cold start (image pull, model load and warm-up).
 
 Deploy (needs ``modal setup`` once):  uv run --extra modal modal deploy src/modal_app.py
 HTTP API: see ``modal_web`` and docs/modal_deployment.md.
@@ -17,36 +21,89 @@ import modal
 
 APP_NAME = "voice-cloning"
 GPU = "L40S"
+REGION = "us"  # Next to the orchestrator and LLM in Virginia; Modal adds a regional surcharge
 CPU_CORES = 4.0
 MEMORY_MIB = 16 * 1024
 REQUEST_TIMEOUT_SECONDS = 10 * 60
-STARTUP_TIMEOUT_SECONDS = 15 * 60  # Model load, torch.compile and warm-up on a cold start
+STARTUP_TIMEOUT_SECONDS = 5 * 60  # Model load and warm-up on a cold start
 SCALEDOWN_WINDOW_SECONDS = 30  # Idle time is billed; a request after this waits for a cold start
 MIN_CONTAINERS = 0
 MAX_CONTAINERS = 2  # Cost guard while testing
 
-UV_VERSION = "0.12.1"
-MODEL_REPO = "openbmb/VoxCPM2"
-VOXCPM_REVISION = "32279effe8c19989596f05d353d1447f51d9e915"  # Same pin as the RunPod image
-MODEL_DIR = "/models/voxcpm"
+# audio.cpp commit 95598c8: the runtime compiled into the voxcpm_audiocpp extension (native/)
+AUDIOCPP_REPO = "https://github.com/0xShug0/audio.cpp"
+AUDIOCPP_COMMIT = "95598c89c80d8de3f455f2270d62a48317670d66"
+AUDIOCPP_SOURCE_DIR = "/build/audiocpp"
+# Same toolchain and CUDA options as audio.cpp's official CUDA image (.devops/cuda.Dockerfile at that
+# commit), compiled only for the L40S (sm_89)
+CUDA_DEVEL_IMAGE = "nvidia/cuda:12.9.2-devel-ubuntu24.04"
+GCC_VERSION = "14"
+EXTENSION_CMAKE_ARGS = (
+    "-DENGINE_ENABLE_CUDA=ON -DENGINE_ENABLE_CUDA_GRAPHS=ON -DENGINE_ENABLE_OPENMP=ON "
+    "-DENGINE_ENABLE_VULKAN=OFF -DCMAKE_CUDA_ARCHITECTURES=89-real"
+)
+
+GGUF_REPO = "audio-cpp/audio.cpp-gguf"
+GGUF_REVISION = "6cfb9fb92f11caa4c99665eff95f9ed44daad818"
+GGUF_FILE = "VoxCPM2-GGUF/voxcpm2-orig.gguf"  # Original dtypes, not quantized
+MODEL_DIR = "/models"
+
+# voice_engine's runtime dependencies from pyproject.toml, without PyTorch and VoxCPM: keep in step
+ENGINE_PACKAGES = (
+    "soundfile>=0.13",
+    "numpy>=1.26",
+    "pydantic>=2.0",
+    "pydantic-settings>=2.0",
+    "typer>=0.12",
+    "rich>=13.0",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "python-multipart>=0.0.9",
+    "httpx>=0.27",
+    "librosa>=0.10.0",
+    "soxr>=0.3.7",
+    "huggingface-hub>=0.20.0",
+)
 
 
 def download_weights() -> None:
-    """Image build step: store the pinned VoxCPM2 checkpoint in the image."""
-    from huggingface_hub import snapshot_download
+    """Image build step: store the pinned GGUF in the image."""
+    from huggingface_hub import hf_hub_download
 
-    snapshot_download(MODEL_REPO, revision=VOXCPM_REVISION, local_dir=MODEL_DIR)
+    hf_hub_download(GGUF_REPO, GGUF_FILE, revision=GGUF_REVISION, local_dir=MODEL_DIR)
 
 
 image = (
-    modal.Image.debian_slim(python_version="3.12")
-    # ffmpeg normalizes reference clips; gcc lets Triton build kernels for torch.compile
-    .apt_install("ffmpeg", "libsndfile1", "gcc", "libc6-dev")
-    .uv_sync(uv_version=UV_VERSION)
+    modal.Image.from_registry(CUDA_DEVEL_IMAGE, add_python="3.12")
+    # Build tools for the extension; ffmpeg normalizes reference clips
+    .apt_install(
+        "git",
+        "cmake",
+        "ninja-build",
+        f"gcc-{GCC_VERSION}",
+        f"g++-{GCC_VERSION}",
+        "libgomp1",
+        "ffmpeg",
+        "libsndfile1",
+    )
+    .run_commands(
+        f"git clone {AUDIOCPP_REPO} {AUDIOCPP_SOURCE_DIR}",
+        f"git -C {AUDIOCPP_SOURCE_DIR} checkout {AUDIOCPP_COMMIT}",
+        f"git -C {AUDIOCPP_SOURCE_DIR} submodule update --init --recursive",
+    )
+    .uv_pip_install(*ENGINE_PACKAGES)
     .run_function(download_weights)
+    .add_local_dir("native", remote_path="/build/native", copy=True)
+    .run_commands(
+        f"CC=gcc-{GCC_VERSION} CXX=g++-{GCC_VERSION} CUDAHOSTCXX=g++-{GCC_VERSION} "
+        f"AUDIOCPP_SOURCE_DIR={AUDIOCPP_SOURCE_DIR} CMAKE_ARGS='{EXTENSION_CMAKE_ARGS}' "
+        "python -m pip install /build/native"
+    )
     .env(
         {
-            "MODEL_NAME": MODEL_DIR,
+            "ENGINE_BACKEND": "audiocpp",
+            "AUDIOCPP_MODEL_PATH": f"{MODEL_DIR}/{GGUF_FILE}",
+            "AUDIOCPP_THREADS": str(int(CPU_CORES)),
             "AUTO_DOWNLOAD": "false",
             "DEVICE": "cuda",
             "RECORD_SESSIONS": "false",
@@ -74,6 +131,7 @@ def replace_container() -> None:
 
 @app.cls(
     gpu=GPU,
+    region=REGION,
     cpu=CPU_CORES,
     memory=MEMORY_MIB,
     timeout=REQUEST_TIMEOUT_SECONDS,
@@ -93,7 +151,7 @@ class VoiceCloning:
         self.engine.load_model()
         self.engine.warmup()
         self.service = CloneService.from_settings(self.engine, on_unhealthy=replace_container)
-        log.info("Engine ready")
+        log.info("Engine ready: %s", self.engine.runtime_info)
 
     @modal.asgi_app(requires_proxy_auth=True)
     def web(self):

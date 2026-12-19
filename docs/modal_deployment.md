@@ -20,19 +20,27 @@ redeploying.
 
 ### 1.1. Image
 
-Modal builds the image itself; there is no Docker Hub step.
+Modal builds the image itself; there is no Docker Hub step. The model runs on audio.cpp (C++/ggml,
+`ENGINE_BACKEND=audiocpp`), not PyTorch: same VoxCPM2 weights, same block chunking, anchor chaining
+and prompt cache, and no `torch.compile` at start-up. Measured against PyTorch on the same L40S
+(2026-12-19): cold start about 8 s instead of about 80 s, real-time factor 0.16 instead of 0.43,
+and no audible difference with chained blocks.
 
-1. `debian_slim` with Python 3.12, plus `ffmpeg`, `libsndfile1`, `gcc` and `libc6-dev`
-   (ffmpeg normalizes reference clips; gcc lets Triton build kernels for `torch.compile`).
-2. `uv sync --frozen` from `pyproject.toml` and `uv.lock` (uv 0.12.1), so torch and VoxCPM
-   match the lockfile exactly.
-3. The VoxCPM2 checkpoint at the pinned revision (the same pin as the RunPod image) is
-   downloaded into `/models/voxcpm`.
-4. The `voice_engine` package and `modal_web.py` are added last, so a code change rebuilds
-   only that layer.
+1. `nvidia/cuda:12.9.2-devel-ubuntu24.04` with Python 3.12, plus git, cmake, ninja, gcc 14,
+   `libgomp1`, `ffmpeg` and `libsndfile1` (ffmpeg normalizes reference clips).
+2. audio.cpp at the pinned commit, with its submodules.
+3. `voice_engine`'s runtime dependencies without torch and VoxCPM (`ENGINE_PACKAGES` in
+   `src/modal_app.py`; keep it in step with `pyproject.toml`).
+4. The VoxCPM2 GGUF at the pinned revision (`voxcpm2-orig.gguf`, original dtypes) is downloaded
+   into `/models`.
+5. The `voxcpm_audiocpp` extension (`native/`) is compiled against that audio.cpp for the L40S
+   (CUDA, sm_89), with the options of audio.cpp's official CUDA image.
+6. The `voice_engine` package and `modal_web.py` are added last, so a Python change rebuilds only
+   that layer. A change in `native/` rebuilds the extension (a few minutes).
 
-Runtime environment: `MODEL_NAME=/models/voxcpm`, `AUTO_DOWNLOAD=false`, `DEVICE=cuda`,
-`RECORD_SESSIONS=false`, `TQDM_DISABLE=1`, `HF_HUB_OFFLINE=1`.
+Runtime environment: `ENGINE_BACKEND=audiocpp`, `AUDIOCPP_MODEL_PATH=/models/VoxCPM2-GGUF/voxcpm2-orig.gguf`,
+`AUDIOCPP_THREADS=4`, `AUTO_DOWNLOAD=false`, `DEVICE=cuda`, `RECORD_SESSIONS=false`,
+`TQDM_DISABLE=1`, `HF_HUB_OFFLINE=1`.
 
 ### 1.2. Resources and Scaling
 
@@ -41,13 +49,14 @@ All settings are constants at the top of `src/modal_app.py`.
 | Setting | Value | Why |
 |---|---|---|
 | GPU | `L40S` (48 GB, Ada) | Same architecture as the RTX 4090 used on RunPod, enough memory bandwidth for real-time streaming |
-| CPU / memory | 4 cores / 16 GiB | Model load, ffmpeg and Triton compilation |
+| Region | `us` | Near the orchestrator and LLM in Virginia. Without it Modal may place the GPU in Asia; costs a regional surcharge |
+| CPU / memory | 4 cores / 16 GiB | Model load, ffmpeg and the audio.cpp CPU threads |
 | Inputs per container | 1 | One synthesis per GPU; a second concurrent request starts another container |
 | `min_containers` | 0 | Scale to zero while testing: no cost without traffic |
-| `scaledown_window` | 30 s | A container stays warm 30 s after its last request. Idle time is billed like busy time, but a request after the window waits for a cold start (about 100 s, also billed) |
+| `scaledown_window` | 30 s | A container stays warm 30 s after its last request. Idle time is billed like busy time, but a request after the window waits for a cold start (about 10 s, also billed) |
 | `max_containers` | 2 | Cost guard while testing |
 | `timeout` | 600 s | Per request |
-| `startup_timeout` | 900 s | Cold start: model load, `torch.compile` and warm-up |
+| `startup_timeout` | 300 s | Cold start: model load and warm-up |
 
 A container that fails to load the model or whose warm-up fails (`WarmupError`) fails its
 start, and Modal does not route requests to it.
@@ -151,7 +160,7 @@ It runs on a fraction of a CPU core, scales to zero, and never touches the GPU i
 **What the page does**
 
 * **Warm up:** sets `min_containers` to 1, 2 or 3 on the GPU app, so that many containers start
-  right away (the cold start still takes about 2 minutes), and keeps them for 15 min to 4 hours.
+  right away (the cold start still takes about 10 seconds), and keeps them for 15 min to 4 hours.
   If the count is above `max_containers`, the maximum is raised to match for the warm-up and
   put back when it ends. The page shows a countdown, the auto-off time, and an estimate of the
   GPU cost so far and until the end. **+30 min** extends the timer.
@@ -180,7 +189,7 @@ It runs on a fraction of a CPU core, scales to zero, and never touches the GPU i
   is missing; the figures refresh every 15 minutes.
 * **Endpoint check:** on request, calls `GET /health` with the proxy token and shows the runtime
   info. This is a real request: when no GPU runs it starts one and waits for the cold start
-  (about 2 minutes, billed like any request); the page says so beforehand and counts the wait.
+  (about 10 seconds, billed like any request); the page says so beforehand and counts the wait.
 * **Activity:** the last 30 actions, with who did them and when, including failed endpoint checks
   and turn-offs. Actions of the auto-off timer are marked with a dot.
 
@@ -244,7 +253,7 @@ Every request needs the proxy token, either as `Modal-Key` / `Modal-Secret` head
 ### 4.1. `GET /health`
 
 ```json
-{"status": "ok", "runtime": {"device": "cuda", "gpu_name": "NVIDIA L40S", "nvidia_driver": "...", "torch": "...", "compile_active": true}}
+{"status": "ok", "runtime": {"engine": "audio.cpp", "model_load_seconds": 2.1, "weights": "voxcpm2-orig.gguf", "backend": "...", "gpu_name": "NVIDIA L40S", "sample_rate": 48000}}
 ```
 
 On a scaled-to-zero app this request starts a container, so it also works as a warm-up call.

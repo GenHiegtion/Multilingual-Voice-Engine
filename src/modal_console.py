@@ -40,7 +40,7 @@ DEFAULT_USERNAME = "admin"
 LOG_FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 
 TIMER_SCHEDULE = "*/5 * * * *"
-STARTING_LOOKBACK = timedelta(minutes=10)  # Longer than a cold start (about 2 minutes)
+STARTING_LOOKBACK = timedelta(minutes=10)  # Longer than a cold start (about 10 seconds)
 # A /health call on a scaled-to-zero app waits for a full cold start
 HEALTH_TIMEOUT_SECONDS = 180.0
 FASTAPI_VERSION = "0.141.1"  # Same versions as uv.lock

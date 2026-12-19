@@ -344,8 +344,8 @@
 const POLL_MS = 5000;
 const BARS = 72;
 const PHASES = {
-  off: ["Off air", "Off air", "Scaled to zero. The next request waits about 2 minutes for a cold start"],
-  starting: ["Warming", "Warming up", "A container is loading the model. This takes about 2 minutes"],
+  off: ["Off air", "Off air", "Scaled to zero. The next request waits about 10 seconds for a cold start"],
+  starting: ["Warming", "Warming up", "A container is loading the model. This takes about 10 seconds"],
   ready: ["On air", "On air", "Warm and idle. Requests start right away"],
   busy: ["On air", "Speaking", "Synthesizing a request now"],
 };
@@ -496,7 +496,7 @@ function renderWarmNote(s) {
 
 function renderHealthHint(s) {
   $("health-hint").textContent = s.phase === "off"
-    ? "The GPU is off: a check starts it and waits for a cold start, about 2 min"
+    ? "The GPU is off: a check starts it and waits for a cold start, about 10 s"
     : "A GPU is on: a check answers in about a second";
 }
 

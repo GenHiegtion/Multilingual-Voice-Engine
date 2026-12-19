@@ -10,6 +10,8 @@ on:
       # The test console is a separate app, deployed by hand (docs/modal_deployment.md, 3.2)
       - "!src/tts_console/**"
       - "!src/modal_console.py"
+      # The audio.cpp extension compiled into the image
+      - "native/**"
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/deploy-modal.yml"
