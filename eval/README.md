@@ -59,7 +59,7 @@ Both deployments reject unknown request fields, so a new knob needs service supp
 | `patches_per_char` | audio length per spoken character (160 ms patches); normal ≈ 0.3, > 0.8 suggests a runaway block |
 | `noise_floor_db` | level in pauses |
 | `peak`, `clipped_samples` | clipping check |
-| `first_audio_s`, `stalls`, `stall_seconds` | streaming as heard by a client: time to first audio (includes queue and cold start) and how often playback would run dry. On Modal a cold start takes about 100 s, so send `GET /health` first when measuring warm latency |
+| `first_audio_s`, `stalls`, `stall_seconds` | streaming as heard by a client: time to first audio (includes queue and cold start) and how often playback would run dry. On Modal a cold start takes about 10 s, so send `GET /health` first when measuring warm latency |
 | `max_block_s`, `blocks`, `chained_blocks` | from the engine's per-block report |
 
 Metrics point at likely problems; listen before deciding.

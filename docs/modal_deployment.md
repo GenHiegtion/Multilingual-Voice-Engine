@@ -333,7 +333,7 @@ def stream_clone(url: str, token: str, text: str, ref_audio_b64: str) -> bytes:
         f"{url}/clone",
         json=payload,
         headers={"Authorization": f"Bearer {token}"},
-        timeout=httpx.Timeout(10.0, read=None),  # cold starts can take minutes
+        timeout=httpx.Timeout(10.0, read=None),  # the first bytes wait for a cold start
     ) as response:
         if response.status_code != 200:
             response.read()

@@ -20,7 +20,7 @@ import soundfile as sf
 
 from eval.backends.base import AudioArrival, BackendError, SynthesisJob, SynthesisResult
 
-# The first response bytes wait for a cold start (about 100 s on an L40S), so reads may block
+# The first response bytes wait for a cold start (about 10 s on an L40S), so reads may block
 # that long; once audio flows, the same limit catches a stalled stream.
 COLD_START_TIMEOUT = 300.0
 CONNECT_TIMEOUT = 10.0
