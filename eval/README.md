@@ -40,6 +40,11 @@ uv run python -m eval report eval/runs/baseline eval/runs/anchor -o eval/runs/co
 
 # Metrics for existing WAV files, e.g. audio saved by another client
 uv run python -m eval analyze path/to/*.wav --no-pitch
+
+# Cold start of a Modal app as a client sees it: waits until the app has scaled to zero, then
+# times a cold and a warm request (3 runs, about 2 minutes apart). Default app: MODAL_URL
+uv run python -m eval.cold_start
+uv run python -m eval.cold_start --url https://<another-app>.modal.run --runs 5
 ```
 
 ## Suites
